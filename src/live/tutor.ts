@@ -15,6 +15,12 @@ export interface Line {
   text: string
 }
 
+/** The tutor's voice as a stream, with the context it lives in, for visualisers. */
+export interface AudioTap {
+  context: AudioContext
+  stream: MediaStream
+}
+
 export interface StartOptions {
   mode: Mode
   model: string
@@ -27,6 +33,9 @@ export interface TutorEvents {
   /** End of your speech to the tutor's first audio, in ms. */
   latency(ms: number): void
   log(message: string): void
+  /** True while the tutor's voice is playing. */
+  speaking(speaking: boolean): void
+  audio(tap: AudioTap | null): void
 }
 
 /** One Live session: mic in, audio out, transcript of both sides. */
@@ -40,6 +49,7 @@ export class Tutor {
   private ready = false // true once the server has sent setupComplete
   private kickoff = ''
   private kickedOff = false
+  private quietTimer?: ReturnType<typeof setTimeout>
 
   private lines: Line[] = []
   private nextId = 1
@@ -68,7 +78,10 @@ export class Tutor {
       setAudioSession('play-and-record')
       this.releaseWake = keepScreenAwake()
       await this.ctx.resume()
-      this.player = new PcmPlayer(this.ctx)
+      this.player = new PcmPlayer(this.ctx, (playing) => this.onPlayingChange(playing))
+      const tap = this.ctx.createMediaStreamDestination()
+      this.player.output.connect(tap)
+      this.events.audio({ context: this.ctx, stream: tap.stream })
       this.mic = await startMic(this.ctx, (c) => this.onMicChunk(c))
 
       const prompt = prompts[opts.mode]
@@ -113,6 +126,9 @@ export class Tutor {
     this.ready = false
     this.mic?.stop()
     this.player?.clear()
+    clearTimeout(this.quietTimer)
+    this.events.speaking(false)
+    this.events.audio(null)
     this.releaseWake?.()
     setAudioSession('auto')
     this.ctx?.close().catch(() => {})
@@ -121,6 +137,13 @@ export class Tutor {
     this.ctx = undefined
     this.session = undefined
     this.releaseWake = undefined
+  }
+
+  private onPlayingChange(playing: boolean): void {
+    clearTimeout(this.quietTimer)
+    if (playing) this.events.speaking(true)
+    // The queue can run dry for a moment between chunks; without the delay the UI flickers to listening.
+    else this.quietTimer = setTimeout(() => this.events.speaking(false), 300)
   }
 
   private onMicChunk({ pcm, rms }: MicChunk): void {

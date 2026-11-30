@@ -1,9 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { LoaderCircle, Mic, Settings2, Square } from 'lucide-react'
 import { config, type Mode } from './config'
 import { prompts } from './prompts'
-import { Tutor, type Line, type Status } from './live/tutor'
+import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
+import { Button } from '@/components/ui/button'
+import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer'
+import {
+  Conversation,
+  ConversationContent,
+  ConversationEmptyState,
+  ConversationScrollButton,
+} from '@/components/ui/conversation'
+import { Message, MessageAvatar, MessageContent } from '@/components/ui/message'
+import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
 
-// Throwaway phase 0 UI: pick a mode, talk, read the raw transcript, check latency.
+type Phase = 'idle' | 'connecting' | 'listening' | 'speaking' | 'error'
+
+const firstTimeHint: Record<Mode, string> = {
+  topic: 'Your tutor speaks first. Answer in Mandarin, or in English if you get stuck.',
+  fluency: 'Your tutor says hello first. Chat the way you would with a friend.',
+}
 
 export function App() {
   const [mode, setMode] = useState<Mode>('topic')
@@ -11,12 +27,13 @@ export function App() {
   const [voice, setVoice] = useState(config.defaultVoice.topic)
   const [status, setStatus] = useState<Status>('idle')
   const [detail, setDetail] = useState('')
+  const [speaking, setSpeaking] = useState(false)
+  const [tap, setTap] = useState<AudioTap | null>(null)
   const [lines, setLines] = useState<Line[]>([])
   const [latencies, setLatencies] = useState<number[]>([])
   const [log, setLog] = useState<string[]>([])
-  const [copied, setCopied] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const tutorRef = useRef<Tutor | null>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
 
   if (!tutorRef.current) {
     tutorRef.current = new Tutor({
@@ -31,16 +48,16 @@ export function App() {
         console.info('[luter]', m)
         setLog((prev) => [...prev.slice(-200), line])
       },
+      speaking: setSpeaking,
+      audio: setTap,
     })
   }
 
   useEffect(() => {
     return () => tutorRef.current?.stop()
   }, [])
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [lines])
 
+  const phase: Phase = status === 'live' ? (speaking ? 'speaking' : 'listening') : status
   const running = status === 'connecting' || status === 'live'
   const stats = useMemo(() => summarise(latencies), [latencies])
 
@@ -59,8 +76,8 @@ export function App() {
     }
   }
 
-  async function copyReport() {
-    const text = [
+  function report() {
+    return [
       `Luter phase 0 session, ${new Date().toISOString()}`,
       `Mode: ${prompts[mode].label}`,
       `Model: ${model}`,
@@ -72,92 +89,133 @@ export function App() {
       'Transcript:',
       ...lines.map((l) => `${l.who === 'you' ? 'You' : 'Tutor'}: ${l.text}`),
     ].join('\n')
-    await navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
   }
 
   return (
-    <main>
-      <h1>
-        <img src="/mascot.png" alt="" width={40} height={40} /> Luter
-      </h1>
-
-      <section className="controls">
-        <label>
-          Mode
-          <select value={mode} disabled={running} onChange={(e) => changeMode(e.target.value as Mode)}>
-            {(Object.keys(prompts) as Mode[]).map((m) => (
-              <option key={m} value={m}>
-                {prompts[m].label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Model
-          <select value={model} disabled={running} onChange={(e) => setModel(e.target.value)}>
-            {config.models.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Voice
-          <select value={voice} disabled={running} onChange={(e) => setVoice(e.target.value)}>
-            {config.voices.map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
-        </label>
-        <button className={running ? 'stop' : 'start'} onClick={toggle}>
-          {running ? 'Stop' : 'Start'}
+    <div className="flex h-dvh flex-col overflow-hidden bg-background">
+      <header className="flex items-center gap-3 border-b px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3">
+        <img src="/mascot.png" alt="" className="size-9" />
+        <button
+          type="button"
+          className="min-w-0 flex-1 text-left"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <h1 className="text-base leading-tight font-semibold">Luter</h1>
+          <p className="truncate text-sm text-muted-foreground">{prompts[mode].label}</p>
         </button>
-      </section>
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          className="size-11 rounded-full"
+          aria-label="Settings"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings2 className="size-5" />
+        </Button>
+      </header>
 
-      <p className={`status ${status}`}>
-        {status === 'idle' && 'Ready. Headphones recommended.'}
-        {status === 'connecting' && 'Connecting…'}
-        {status === 'live' && 'Live. Just talk.'}
-        {status === 'error' && `Error: ${detail}`}
-      </p>
+      <Conversation className="min-h-0">
+        <ConversationContent className="px-4 py-2">
+          {lines.length === 0 ? (
+            <ConversationEmptyState className="min-h-[50dvh]">
+              <img
+                src="/mascot.png"
+                alt=""
+                className={`size-28 ${phase === 'connecting' ? 'motion-safe:animate-pulse' : 'motion-safe:animate-float'}`}
+              />
+              <div className="max-w-xs space-y-1">
+                <h2 className="text-lg font-semibold">
+                  {phase === 'connecting' ? 'Getting your tutor…' : 'Ready when you are'}
+                </h2>
+                <p className="text-sm text-muted-foreground">{firstTimeHint[mode]}</p>
+              </div>
+            </ConversationEmptyState>
+          ) : (
+            lines.map((l) => (
+              <Message key={l.id} from={l.who === 'you' ? 'user' : 'assistant'} className="py-2">
+                <MessageContent className="text-base leading-relaxed">{l.text}</MessageContent>
+                {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
+              </Message>
+            ))
+          )}
+        </ConversationContent>
+        <ConversationScrollButton className="size-10" />
+      </Conversation>
 
-      <section className="stats">
-        {stats ? (
-          <>
-            <span>Last {latencies[latencies.length - 1]}ms</span>
-            <span>Median {stats.median}ms</span>
-            <span>Best {stats.min}ms</span>
-            <span>Worst {stats.max}ms</span>
-            <span>{stats.underOneSecond}% under 1s</span>
-            <span>{stats.count} turns</span>
-          </>
-        ) : (
-          <span>Latency appears after your first reply.</span>
-        )}
-        <button className="link" onClick={copyReport} disabled={lines.length === 0}>
-          {copied ? 'Copied' : 'Copy report'}
-        </button>
-      </section>
+      <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+        <BarVisualizer
+          state={visualiserState(phase)}
+          mediaStream={tap?.stream}
+          audioContext={tap?.context}
+          barCount={9}
+          minHeight={12}
+          centerAlign
+          className={`h-10 max-w-48 rounded-none bg-transparent p-0 transition-opacity ${running ? '' : 'opacity-15'}`}
+          aria-hidden
+        />
+        <p
+          role="status"
+          className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
+        >
+          {statusText(phase, detail)}
+        </p>
+        <Button
+          size="icon-lg"
+          variant={running ? 'secondary' : 'default'}
+          className="mt-1 size-20 rounded-full shadow-sm [&_svg:not([class*='size-'])]:size-7"
+          aria-label={running ? 'End conversation' : 'Start conversation'}
+          onClick={toggle}
+        >
+          {phase === 'connecting' ? (
+            <LoaderCircle className="animate-spin" />
+          ) : running ? (
+            <Square className="fill-current" />
+          ) : (
+            <Mic />
+          )}
+        </Button>
+      </footer>
 
-      <section className="transcript">
-        {lines.map((l) => (
-          <p key={l.id} className={l.who}>
-            <b>{l.who === 'you' ? 'You' : 'Tutor'}:</b> {l.text}
-          </p>
-        ))}
-        <div ref={bottomRef} />
-      </section>
-
-      <details>
-        <summary>Debug log</summary>
-        <pre>{log.join('\n')}</pre>
-      </details>
-    </main>
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        running={running}
+        mode={mode}
+        onModeChange={changeMode}
+        model={model}
+        onModelChange={setModel}
+        voice={voice}
+        onVoiceChange={setVoice}
+        latencies={latencies}
+        stats={stats}
+        log={log}
+        report={lines.length > 0 ? report : undefined}
+      />
+    </div>
   )
 }
 
-function summarise(values: number[]) {
+function visualiserState(phase: Phase): AgentState | undefined {
+  if (phase === 'connecting' || phase === 'listening' || phase === 'speaking') return phase
+  return undefined
+}
+
+function statusText(phase: Phase, detail: string): string {
+  switch (phase) {
+    case 'idle':
+      return 'Tap to start. Headphones help.'
+    case 'connecting':
+      return 'Connecting…'
+    case 'listening':
+      return 'Your turn, just talk'
+    case 'speaking':
+      return 'Tutor is talking'
+    case 'error':
+      return detail || 'Something went wrong. Tap to try again.'
+  }
+}
+
+function summarise(values: number[]): LatencyStats | null {
   if (values.length === 0) return null
   const sorted = [...values].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)

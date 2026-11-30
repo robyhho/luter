@@ -11,14 +11,21 @@ export interface Mic {
 
 /** Starts the mic and calls onChunk with 16kHz PCM chunks. */
 export async function startMic(ctx: AudioContext, onChunk: (c: MicChunk) => void): Promise<Mic> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  })
+  const stream = await navigator.mediaDevices
+    .getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    })
+    .catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        throw new Error('Luter needs your microphone. Allow it, then tap to try again.')
+      }
+      throw err
+    })
   await ctx.audioWorklet.addModule('/pcm-capture-worklet.js')
   const source = ctx.createMediaStreamSource(stream)
   const node = new AudioWorkletNode(ctx, 'pcm-capture', {

@@ -38,15 +38,16 @@ Two users, each with their own profile.
 | 13 | No browser built-in speech recognition | Unreliable in iOS home screen apps and poor with learner Mandarin |
 | 14 | Skip Gemini Live Translate | It is an interpreter, we want a conversation partner |
 | 15 | Plan and docs live in the repo as markdown | Personal project, kept out of work Notion and Drive |
-| 16 | UI follows [ElevenLabs UI](https://ui.elevenlabs.io), using Tailwind, shadcn/ui and its registry components | Ready-made voice components (orb, waveform, conversation) with a polished voice-first feel. Display only, no ElevenLabs SDK or account |
+| 16 | UI follows [ElevenLabs UI](https://ui.elevenlabs.io): its registry components plus Tailwind. shadcn is only the installer and supplies the primitives those components import (`button`, `avatar`, `cn`); we don't build with other shadcn components. Uses `conversation`, `message` and `bar-visualizer`. Not `voice-button` or `live-waveform`, which open their own mic (a second capture mutes the first on iOS), and not `shimmering-text`, which pulls in `motion` | Ready-made voice components with a polished voice-first feel, and a small first load. Display only, no ElevenLabs SDK or account. Narrowed from "Tailwind, shadcn/ui and its registry components" on 2026-11-30 |
 | 17 | Mascot: an orange persimmon blob with a leaf (`design/mascot-original.png`). It's the tutor's face, the app icon, and is animated in phase 5 | Gives the tutor a character. Replaces the ElevenLabs orb as the tutor-state visual, which also avoids shipping three.js |
+| 18 | UX follows Julie Zhuo's product design practice: start from the people problem and how we'll know it's solved, one clear primary action with everything else behind progressive disclosure, the system's state legible at every moment, designed for the first-time and the thousandth-time user, and care over the details | Keeps a voice app usable with one hand and no instructions. Added 2026-11-30 |
 
 ## Stack
 
 | Layer | Choice |
 |---|---|
 | Frontend | Vite, React, TypeScript, PWA manifest |
-| UI | Tailwind CSS, shadcn/ui, ElevenLabs UI components (reference: ui.elevenlabs.io) |
+| UI | Tailwind CSS v4 and ElevenLabs UI components (reference: ui.elevenlabs.io), installed with the shadcn CLI |
 | Voice | Gemini Live API over WebSocket (`@google/genai`), model name held in config |
 | Background text | Gemini Flash (translations, feedback cards, vocabulary checks) |
 | Auth to Gemini | Short-lived tokens minted by the Worker, API key never in the browser |

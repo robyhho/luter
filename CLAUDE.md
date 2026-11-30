@@ -14,10 +14,12 @@
 ## UI and UX
 
 - Reference for look and feel: [ElevenLabs UI](https://ui.elevenlabs.io), an open source shadcn/ui registry of voice and agent components. Match its clean, calm, voice-first style.
-- Stack for UI: Tailwind CSS and shadcn/ui. Add ElevenLabs components from the registry, so the source lands in `src/components/ui` and can be edited:
+- Stack for UI: Tailwind CSS and ElevenLabs components. shadcn is only the installer and the primitives those components import; don't add other shadcn components. Add ElevenLabs components from the registry, so the source lands in `src/components/ui` and can be edited:
   `npx shadcn@latest add https://ui.elevenlabs.io/r/<component>.json`
-- Likely components: `bar-visualizer` (tutor audio), `live-waveform` (mic), `conversation` and `message` (transcript), `voice-button`, `mic-selector`, `voice-picker`, `shimmering-text` (connecting states).
+  If ui.elevenlabs.io rate-limits (429), the same files are in its GitHub repo: `https://raw.githubusercontent.com/elevenlabs/ui/main/apps/www/public/r/<component>.json`
+- In use: `conversation` and `message` (transcript), `bar-visualizer` (tutor audio, reusing our AudioContext). Avoid `voice-button`, `live-waveform` and `mic-selector`: they open their own mic, and a second capture mutes ours on iOS. Avoid `shimmering-text`: it pulls in `motion`.
 - Use the components for display only, driven by our own Gemini Live state. Never add the ElevenLabs agents SDK or an ElevenLabs account.
+- Design like Julie Zhuo teaches: name the people problem and how we'll know it's solved before designing; one clear primary action, everything else behind progressive disclosure; the app's state is legible at every moment, in words and visuals; design for the first-time and the thousandth-time user; sweat the details.
 - Mobile first: it's an iPhone home screen app. Design for one hand, a thumb-reachable main button and a readable transcript.
 - Keep the first load small.
 

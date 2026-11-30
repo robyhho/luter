@@ -5,8 +5,16 @@ import { base64ToBytes } from './base64'
 export class PcmPlayer {
   private nextStart = 0
   private sources = new Set<AudioBufferSourceNode>()
+  /** Everything the tutor says passes through here, so it can be tapped for a visualiser. */
+  readonly output: GainNode
 
-  constructor(private ctx: AudioContext) {}
+  constructor(
+    private ctx: AudioContext,
+    private onPlayingChange: (playing: boolean) => void = () => {},
+  ) {
+    this.output = ctx.createGain()
+    this.output.connect(ctx.destination)
+  }
 
   get playing(): boolean {
     return this.sources.size > 0
@@ -23,18 +31,23 @@ export class PcmPlayer {
     buffer.copyToChannel(floats, 0)
     const src = this.ctx.createBufferSource()
     src.buffer = buffer
-    src.connect(this.ctx.destination)
+    src.connect(this.output)
 
     const start = Math.max(this.ctx.currentTime + config.audio.playbackLeadSeconds, this.nextStart)
     src.start(start)
     this.nextStart = start + buffer.duration
     this.sources.add(src)
-    src.onended = () => this.sources.delete(src)
+    if (this.sources.size === 1) this.onPlayingChange(true)
+    src.onended = () => {
+      this.sources.delete(src)
+      if (this.sources.size === 0) this.onPlayingChange(false)
+    }
     return start
   }
 
   /** Stops playback immediately and drops anything queued. */
   clear(): void {
+    const wasPlaying = this.playing
     for (const src of this.sources) {
       src.onended = null
       try {
@@ -45,5 +58,6 @@ export class PcmPlayer {
     }
     this.sources.clear()
     this.nextStart = 0
+    if (wasPlaying) this.onPlayingChange(false)
   }
 }

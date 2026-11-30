@@ -26,10 +26,10 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 
 ### UI foundation
 
-- [ ] Add Tailwind and shadcn/ui to the Vite app
-- [ ] Add ElevenLabs UI components (conversation, message, voice button, a visualiser) and drive them from the Live session state
-- [ ] Mobile-first layout: transcript fills the screen, main button within thumb reach
-- [ ] Static mascot as the tutor avatar (light CSS idle motion at most, full animation is phase 5)
+- [x] Add Tailwind to the Vite app, with the shadcn CLI as the component installer
+- [x] Add ElevenLabs UI components (conversation, message, bar visualiser) and drive them from the Live session state
+- [x] Mobile-first layout: transcript fills the screen, main button within thumb reach
+- [x] Static mascot as the tutor avatar (light CSS idle motion at most, full animation is phase 5)
 
 ### Hosting, tokens and login
 

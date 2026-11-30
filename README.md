@@ -64,6 +64,8 @@ The tutor's face is the mascot, an orange persimmon blob: source art in `design/
 | `src/config.ts` | Model, voices, audio settings, VAD silence |
 | `src/prompts.ts` | Rough topic (Mandarin) and fluency (English) prompts |
 | `src/live/tutor.ts` | Live session: connect, stream mic, play audio, transcript, latency |
+| `src/components/ui/` | ElevenLabs UI components and the shadcn primitives they use, installed with the shadcn CLI and editable |
+| `src/components/settings-sheet.tsx` | Bottom sheet: mode, voice, model, reply speed, session report, debug log |
 | `src/live/token.ts` | Gets a one-use Gemini token from the Worker |
 | `src/device.ts` | Screen wake lock and iOS audio session |
 | `worker/index.ts` | The Worker: `/api/token` (checks Access, mints the token) and serves the app |
