@@ -40,4 +40,12 @@ export const config = {
 
   // Mic level (RMS, 0 to 1) that counts as "you are speaking", for latency timing.
   speechRmsThreshold: 0.02,
+
+  // End the conversation after this long with nobody talking, to save free tier minutes.
+  idleTimeoutMs: 60_000,
+
+  // When a session can't be resumed, the replacement is seeded with this many recent turns.
+  resumeSeedTurns: 6,
+  // Give up after this many reconnects with no completed turn in between.
+  maxReconnects: 3,
 }

@@ -40,12 +40,12 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 
 ### Session management
 
-- [ ] Context window compression enabled
-- [ ] Handle GoAway and reconnect with session resumption
-- [ ] Fallback when resumption fails: new session seeded with topic and the last few turns as text
-- [ ] Idle timeout after about a minute of silence
-- [ ] Clear message when the free tier refuses a session
-- [ ] Visible states: connecting, listening, speaking, reconnecting
+- [x] Context window compression enabled
+- [x] Handle GoAway and reconnect with session resumption
+- [x] Fallback when resumption fails: new session seeded with topic and the last few turns as text
+- [x] Idle timeout after about a minute of silence
+- [x] Clear message when the free tier refuses a session
+- [x] Visible states: connecting, listening, speaking, reconnecting
 
 ### Transcript
 

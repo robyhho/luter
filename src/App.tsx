@@ -14,7 +14,7 @@ import {
 import { Message, MessageAvatar, MessageContent } from '@/components/ui/message'
 import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
 
-type Phase = 'idle' | 'connecting' | 'listening' | 'speaking' | 'error'
+type Phase = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 const firstTimeHint: Record<Mode, string> = {
   topic: 'Your tutor speaks first. Answer in Mandarin, or in English if you get stuck.',
@@ -58,7 +58,7 @@ export function App() {
   }, [])
 
   const phase: Phase = status === 'live' ? (speaking ? 'speaking' : 'listening') : status
-  const running = status === 'connecting' || status === 'live'
+  const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
   const stats = useMemo(() => summarise(latencies), [latencies])
 
   function changeMode(m: Mode) {
@@ -166,7 +166,7 @@ export function App() {
           aria-label={running ? 'End conversation' : 'Start conversation'}
           onClick={toggle}
         >
-          {phase === 'connecting' ? (
+          {phase === 'connecting' || phase === 'reconnecting' ? (
             <LoaderCircle className="animate-spin" />
           ) : running ? (
             <Square className="fill-current" />
@@ -190,12 +190,14 @@ export function App() {
         stats={stats}
         log={log}
         report={lines.length > 0 ? report : undefined}
+        onTestReconnect={status === 'live' ? (fresh) => tutorRef.current?.testReconnect(fresh) : undefined}
       />
     </div>
   )
 }
 
 function visualiserState(phase: Phase): AgentState | undefined {
+  if (phase === 'reconnecting') return 'connecting'
   if (phase === 'connecting' || phase === 'listening' || phase === 'speaking') return phase
   return undefined
 }
@@ -203,9 +205,11 @@ function visualiserState(phase: Phase): AgentState | undefined {
 function statusText(phase: Phase, detail: string): string {
   switch (phase) {
     case 'idle':
-      return 'Tap to start. Headphones help.'
+      return detail || 'Tap to start. Headphones help.'
     case 'connecting':
       return 'Connecting…'
+    case 'reconnecting':
+      return 'Reconnecting, hold on…'
     case 'listening':
       return 'Your turn, just talk'
     case 'speaking':

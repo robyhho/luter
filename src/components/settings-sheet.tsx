@@ -26,6 +26,8 @@ interface SettingsSheetProps {
   log: string[]
   /** Builds the session report; absent until there is a transcript to copy. */
   report?: () => string
+  /** Drops the live session to try the reconnect path; absent unless a session is live. */
+  onTestReconnect?: (fresh: boolean) => void
 }
 
 /** Bottom sheet for everything that isn't the conversation: mode, voice, model and the measuring tools. */
@@ -114,6 +116,36 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
         <details className="text-sm">
           <summary className="cursor-pointer py-2 text-muted-foreground">Debug log</summary>
+          <div className="mb-3 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="outline"
+                className="h-11 text-base"
+                disabled={!props.onTestReconnect}
+                onClick={() => {
+                  props.onTestReconnect?.(false)
+                  onClose()
+                }}
+              >
+                Test resume
+              </Button>
+              <Button
+                variant="outline"
+                className="h-11 text-base"
+                disabled={!props.onTestReconnect}
+                onClick={() => {
+                  props.onTestReconnect?.(true)
+                  onClose()
+                }}
+              >
+                Test reseed
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Drops the connection mid-conversation. Resume picks up the same session; reseed starts a new one from
+              the last few turns. Works while a conversation is live.
+            </p>
+          </div>
           <pre className="max-h-60 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap">
             {props.log.join('\n') || 'Nothing yet.'}
           </pre>

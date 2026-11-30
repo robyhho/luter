@@ -41,8 +41,10 @@ Open the workers.dev URL in Safari, sign in with the email code, then Share → 
 
 ## Testing
 
-- Latency (end of your speech to first audio) appears live under the controls. Phase 0 baseline on the Mac: median 940ms.
-- Use **Copy report** at the end of a session to paste the settings, latency figures and transcript into notes.
+- `npm test` runs the unit tests.
+- Latency (end of your speech to first audio) is under **Reply speed** in Settings. Phase 0 baseline on the Mac: median 940ms.
+- Use **Copy session report** in Settings at the end of a session to paste the settings, latency figures and transcript into notes.
+- Reconnects: during a conversation, open Settings → Debug log and tap **Test resume** or **Test reseed** to drop the connection on purpose. For the real thing, run a session past 10 minutes. The log shows the server's goAway and whether the session resumed or started fresh.
 - If the voice or latency fails, try another voice or model from the dropdowns first. Then try `vadSilenceMs` in `src/config.ts` (lower is snappier, but you may get cut off mid-sentence).
 
 ## UI
@@ -66,6 +68,7 @@ The tutor's face is the mascot, an orange persimmon blob: source art in `design/
 | `src/live/tutor.ts` | Live session: connect, stream mic, play audio, transcript, latency |
 | `src/components/ui/` | ElevenLabs UI components and the shadcn primitives they use, installed with the shadcn CLI and editable |
 | `src/components/settings-sheet.tsx` | Bottom sheet: mode, voice, model, reply speed, session report, debug log |
+| `src/live/session.ts` | Session handling that doesn't touch the socket: failure messages, the reseed after a failed resume, the idle timeout. Tested with `npm test` |
 | `src/live/token.ts` | Gets a one-use Gemini token from the Worker |
 | `src/device.ts` | Screen wake lock and iOS audio session |
 | `worker/index.ts` | The Worker: `/api/token` (checks Access, mints the token) and serves the app |
