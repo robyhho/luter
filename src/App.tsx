@@ -64,6 +64,10 @@ export function App() {
     return () => tutorRef.current?.stop()
   }, [])
 
+  useEffect(() => {
+    tutorRef.current?.setReading(selectedWord !== null)
+  }, [selectedWord])
+
   const phase: Phase = status === 'live' ? (paused ? 'paused' : speaking ? 'speaking' : 'listening') : status
   const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
   const stats = useMemo(() => summarise(latencies), [latencies])

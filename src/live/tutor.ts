@@ -67,6 +67,7 @@ export class Tutor {
   private quietTimer?: ReturnType<typeof setTimeout>
   private idle = new IdleWatch(config.idleTimeoutMs, () => this.stop(IDLE_MESSAGE))
   private paused = false
+  private reading = false
   private pausedWatch = new IdleWatch(config.pausedTimeoutMs, () => this.stop(PAUSED_MESSAGE))
 
   // Reconnection
@@ -115,7 +116,7 @@ export class Tutor {
       this.player.output.connect(tap)
       this.events.audio({ context: this.ctx, stream: tap.stream })
       this.mic = await startMic(this.ctx, (c) => this.onMicChunk(c))
-      this.idle.start()
+      this.updateIdle()
       await this.connect(token)
     } catch (err) {
       this.fail({ message: errorMessage(err) })
@@ -149,7 +150,7 @@ export class Tutor {
     if (this.paused || !this.mic) return
     this.paused = true
     this.spokeSinceReply = false // the pause isn't reply latency
-    this.idle.stop()
+    this.updateIdle()
     this.pausedWatch.start()
     this.events.paused(true)
     this.events.log('paused')
@@ -159,9 +160,15 @@ export class Tutor {
     if (!this.paused) return
     this.paused = false
     this.pausedWatch.stop()
-    this.idle.start()
+    this.updateIdle()
     this.events.paused(false)
     this.events.log('resumed')
+  }
+
+  /** Reading a word's meaning is quiet but not idle, so it holds off the idle timeout. */
+  setReading(reading: boolean): void {
+    this.reading = reading
+    this.updateIdle()
   }
 
   /** Drops the live session on purpose to try the reconnect path; fresh skips the resume and reseeds. */
@@ -206,6 +213,12 @@ export class Tutor {
     this.session = session
     // setupComplete can arrive before connect() resolves, so try here as well.
     this.startConversation()
+  }
+
+  private updateIdle(): void {
+    if (!this.mic) return
+    if (this.paused || this.reading) this.idle.stop()
+    else this.idle.start()
   }
 
   private cleanup(): void {

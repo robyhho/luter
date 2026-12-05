@@ -68,8 +68,8 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 
 ### PWA
 
-- [ ] Manifest using the mascot icons in `public/icons/`, install to iPhone home screen
-- [ ] Confirm mic permission and audio playback work in the installed app
+- [x] Manifest using the mascot icons in `public/icons/`, install to iPhone home screen
+- [x] Confirm mic permission and audio playback work in the installed app
 - [x] Keep the screen awake during a session
 
 ## Things to measure
