@@ -38,9 +38,12 @@ export interface TutorEvents {
   /** True while the tutor's voice is playing. */
   speaking(speaking: boolean): void
   audio(tap: AudioTap | null): void
+  /** True while your voice isn't being sent to the tutor. */
+  paused(paused: boolean): void
 }
 
 const IDLE_MESSAGE = 'Ended after a minute of quiet. Tap to start again.'
+const PAUSED_MESSAGE = 'Ended after 10 minutes paused. Tap to start again.'
 
 /**
  * One conversation: mic in, audio out, transcript of both sides. It can span
@@ -63,6 +66,8 @@ export class Tutor {
   private kickedOff = false
   private quietTimer?: ReturnType<typeof setTimeout>
   private idle = new IdleWatch(config.idleTimeoutMs, () => this.stop(IDLE_MESSAGE))
+  private paused = false
+  private pausedWatch = new IdleWatch(config.pausedTimeoutMs, () => this.stop(PAUSED_MESSAGE))
 
   // Reconnection
   private attempt = 0 // bumped on every connect and stop, so callbacks from older sockets are ignored
@@ -134,6 +139,31 @@ export class Tutor {
     return true
   }
 
+  /**
+   * Stops sending your voice without ending the conversation. The mic stays
+   * open, because closing it and asking again is slow and can upset iOS audio.
+   * No audioStreamEnd is sent, so if you pause mid-sentence the tutor waits
+   * for the rest instead of answering half of it.
+   */
+  pause(): void {
+    if (this.paused || !this.mic) return
+    this.paused = true
+    this.spokeSinceReply = false // the pause isn't reply latency
+    this.idle.stop()
+    this.pausedWatch.start()
+    this.events.paused(true)
+    this.events.log('paused')
+  }
+
+  resume(): void {
+    if (!this.paused) return
+    this.paused = false
+    this.pausedWatch.stop()
+    this.idle.start()
+    this.events.paused(false)
+    this.events.log('resumed')
+  }
+
   /** Drops the live session on purpose to try the reconnect path; fresh skips the resume and reseeds. */
   testReconnect(fresh: boolean): void {
     if (!this.ready || this.reconnecting) return
@@ -181,6 +211,11 @@ export class Tutor {
   private cleanup(): void {
     this.ready = false
     this.idle.stop()
+    this.pausedWatch.stop()
+    if (this.paused) {
+      this.paused = false
+      this.events.paused(false)
+    }
     clearTimeout(this.goAwayTimer)
     this.reconnecting = null
     this.reconnectAfterTurn = false
@@ -266,6 +301,7 @@ export class Tutor {
   }
 
   private onMicChunk({ pcm, rms }: MicChunk): void {
+    if (this.paused) return
     if (rms > config.speechRmsThreshold && !this.player?.playing) {
       this.lastSpeechAt = performance.now()
       this.spokeSinceReply = true

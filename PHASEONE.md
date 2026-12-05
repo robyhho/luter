@@ -46,6 +46,7 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 - [x] Idle timeout after about a minute of silence
 - [x] Clear message when the free tier refuses a session
 - [x] Visible states: connecting, listening, speaking, reconnecting
+- [x] Pause: stops listening while you think, without ending the conversation
 
 ### Transcript
 

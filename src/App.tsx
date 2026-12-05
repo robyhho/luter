@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { LoaderCircle, Mic, Settings2, Square } from 'lucide-react'
+import { LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
 import { config, type Mode } from './config'
 import { sessionLabel, topics } from './prompts'
 import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
@@ -17,7 +17,7 @@ import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
 const LineText = lazy(() => import('./transcript/line-text'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
 
-type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
+type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'paused' | 'error'
 
 const firstTimeHint: Record<Mode, string> = {
   topic: 'Pick a topic below. Your tutor speaks first: answer in Mandarin, or in English if you get stuck.',
@@ -32,6 +32,7 @@ export function App() {
   const [status, setStatus] = useState<Status>('idle')
   const [detail, setDetail] = useState('')
   const [speaking, setSpeaking] = useState(false)
+  const [paused, setPaused] = useState(false)
   const [tap, setTap] = useState<AudioTap | null>(null)
   const [lines, setLines] = useState<Line[]>([])
   const [selectedWord, setSelectedWord] = useState<{ line: number; index: number; word: string } | null>(null)
@@ -55,6 +56,7 @@ export function App() {
       },
       speaking: setSpeaking,
       audio: setTap,
+      paused: setPaused,
     })
   }
 
@@ -62,7 +64,7 @@ export function App() {
     return () => tutorRef.current?.stop()
   }, [])
 
-  const phase: Phase = status === 'live' ? (speaking ? 'speaking' : 'listening') : status
+  const phase: Phase = status === 'live' ? (paused ? 'paused' : speaking ? 'speaking' : 'listening') : status
   const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
   const stats = useMemo(() => summarise(latencies), [latencies])
 
@@ -77,14 +79,16 @@ export function App() {
     remember('luter.topic', id)
   }
 
-  function toggle() {
-    if (running) {
-      tutorRef.current?.stop()
-    } else {
-      setLatencies([])
-      setLog([])
-      void tutorRef.current?.start({ mode, topic, model, voice })
-    }
+  function start() {
+    setLatencies([])
+    setLog([])
+    void tutorRef.current?.start({ mode, topic, model, voice })
+  }
+
+  function mainAction() {
+    if (!running) start()
+    else if (paused) tutorRef.current?.resume()
+    else if (status === 'live') tutorRef.current?.pause()
   }
 
   function report() {
@@ -183,7 +187,7 @@ export function App() {
           </Suspense>
         )}
         <BarVisualizer
-          state={visualiserState(phase)}
+          state={visualiserState(phase, speaking)}
           mediaStream={tap?.stream}
           audioContext={tap?.context}
           barCount={9}
@@ -196,23 +200,38 @@ export function App() {
           role="status"
           className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
         >
-          {statusText(phase, detail)}
+          {statusText(phase, detail, speaking)}
         </p>
-        <Button
-          size="icon-lg"
-          variant={running ? 'secondary' : 'default'}
-          className="mt-1 size-20 rounded-full shadow-sm [&_svg:not([class*='size-'])]:size-7"
-          aria-label={running ? 'End conversation' : 'Start conversation'}
-          onClick={toggle}
-        >
-          {phase === 'connecting' || phase === 'reconnecting' ? (
-            <LoaderCircle className="animate-spin" />
-          ) : running ? (
-            <Square className="fill-current" />
-          ) : (
-            <Mic />
+        {/* Three columns keep the main button centred whether or not End is showing. */}
+        <div className="mt-1 grid w-full max-w-xs grid-cols-[1fr_auto_1fr] items-center">
+          <Button
+            size="icon-lg"
+            variant={running && !paused ? 'secondary' : 'default'}
+            className="col-start-2 size-20 rounded-full shadow-sm [&_svg:not([class*='size-'])]:size-7"
+            aria-label={!running ? 'Start conversation' : paused ? 'Carry on talking' : 'Pause'}
+            disabled={phase === 'connecting' || phase === 'reconnecting'}
+            onClick={mainAction}
+          >
+            {phase === 'connecting' || phase === 'reconnecting' ? (
+              <LoaderCircle className="animate-spin" />
+            ) : running && !paused ? (
+              <Pause className="fill-current" />
+            ) : (
+              <Mic />
+            )}
+          </Button>
+          {running && (
+            <Button
+              size="icon-lg"
+              variant="ghost"
+              className="size-12 justify-self-center rounded-full text-muted-foreground"
+              aria-label="End conversation"
+              onClick={() => tutorRef.current?.stop()}
+            >
+              <Square className="size-4 fill-current" />
+            </Button>
           )}
-        </Button>
+        </div>
       </footer>
 
       <SettingsSheet
@@ -271,13 +290,14 @@ function remember(key: string, value: string): void {
   }
 }
 
-function visualiserState(phase: Phase): AgentState | undefined {
+function visualiserState(phase: Phase, speaking: boolean): AgentState | undefined {
   if (phase === 'reconnecting') return 'connecting'
+  if (phase === 'paused') return speaking ? 'speaking' : undefined
   if (phase === 'connecting' || phase === 'listening' || phase === 'speaking') return phase
   return undefined
 }
 
-function statusText(phase: Phase, detail: string): string {
+function statusText(phase: Phase, detail: string, speaking: boolean): string {
   switch (phase) {
     case 'idle':
       return detail || 'Tap to start. Headphones help.'
@@ -289,6 +309,8 @@ function statusText(phase: Phase, detail: string): string {
       return 'Your turn, just talk'
     case 'speaking':
       return 'Tutor is talking'
+    case 'paused':
+      return speaking ? "Tutor is talking. It can't hear you while paused" : 'Paused. Take your time, tap the mic to carry on'
     case 'error':
       return detail || 'Something went wrong. Tap to try again.'
   }

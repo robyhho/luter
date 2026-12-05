@@ -43,6 +43,8 @@ export const config = {
 
   // End the conversation after this long with nobody talking, to save free tier minutes.
   idleTimeoutMs: 60_000,
+  // While paused the idle timeout is off, so a forgotten pause doesn't keep the screen awake forever.
+  pausedTimeoutMs: 10 * 60_000,
 
   // When a session can't be resumed, the replacement is seeded with this many recent turns.
   resumeSeedTurns: 6,
