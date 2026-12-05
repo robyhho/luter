@@ -1,0 +1,278 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LiveServerMessage } from '@google/genai'
+import type { SessionPlan, SessionSave } from '../../shared/api'
+import { saveSession, translate } from '../api'
+import { sessionPrompt } from '../prompts'
+import { sessionOutbox } from './outbox'
+import { Tutor, type Line, type TutorEvents } from './tutor'
+
+interface FakeSession {
+  sendRealtimeInput: ReturnType<typeof vi.fn>
+  close: ReturnType<typeof vi.fn>
+  onmessage(m: LiveServerMessage): void
+}
+
+const sessions: FakeSession[] = []
+
+vi.mock('@google/genai', () => ({
+  Modality: { AUDIO: 'AUDIO' },
+  GoogleGenAI: class {
+    live = {
+      connect: async ({ callbacks }: { callbacks: { onmessage(m: LiveServerMessage): void } }) => {
+        const session = { sendRealtimeInput: vi.fn(), close: vi.fn(), onmessage: callbacks.onmessage }
+        sessions.push(session)
+        return session
+      },
+    }
+  },
+}))
+vi.mock('../audio/mic', () => ({ startMic: async () => ({ stop() {} }) }))
+vi.mock('../audio/player', () => ({
+  PcmPlayer: class {
+    output = { connect() {} }
+    playing = false
+    enqueue() {
+      return 0
+    }
+    clear() {}
+  },
+}))
+vi.mock('../device', () => ({ keepScreenAwake: () => () => {}, setAudioSession() {} }))
+vi.mock('./token', () => ({ fetchLiveToken: async () => 'token' }))
+vi.mock('../api', async (actual) => ({
+  ...(await actual<typeof import('../api')>()),
+  saveSession: vi.fn(async () => ({ saved: true })),
+  translate: vi.fn(async (text: string) => ({ translation: `EN ${text}` })),
+}))
+
+// 我 你 吃 什么 米饭 茶 要 喝 好 吗 are known; 饺子 包子 面条 are topic words the learner doesn't know.
+const plan: SessionPlan = {
+  topic: { id: 'food', label: 'Ordering food' },
+  knownTopicIds: ['food'],
+  vocabulary: ['我', '你', '吃', '什么', '米饭', '茶', '要', '喝', '好', '吗'].map((text) => ({ text, state: 'known' as const })),
+  leanOn: [],
+  review: [],
+  newWords: [],
+}
+const known = '你要吃什么米饭'
+const veryLow = '你要饺子包子面条'
+const simplify = sessionPrompt('topic', 'food', plan).simplify
+
+const windowListeners = new Map<string, () => void>()
+const documentListeners = new Map<string, () => void>()
+const store = new Map<string, string>()
+const doc = {
+  visibilityState: 'visible',
+  addEventListener: (type: string, fn: () => void) => documentListeners.set(type, fn),
+  removeEventListener: (type: string) => documentListeners.delete(type),
+}
+
+let lines: Line[] = []
+const events: TutorEvents = {
+  status() {},
+  transcript: (l) => (lines = l),
+  latency() {},
+  log() {},
+  speaking() {},
+  audio() {},
+  paused() {},
+  drift() {},
+  saved() {},
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  sessions.length = 0
+  lines = []
+  store.clear()
+  windowListeners.clear()
+  documentListeners.clear()
+  doc.visibilityState = 'visible'
+  vi.mocked(saveSession).mockClear()
+  vi.mocked(translate).mockClear()
+  vi.stubGlobal('AudioContext', class {
+    currentTime = 0
+    resume = async () => {}
+    close = async () => {}
+    createMediaStreamDestination = () => ({ stream: {} })
+  })
+  vi.stubGlobal('addEventListener', (type: string, fn: () => void) => windowListeners.set(type, fn))
+  vi.stubGlobal('removeEventListener', (type: string) => windowListeners.delete(type))
+  vi.stubGlobal('document', doc)
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+async function live(): Promise<Tutor> {
+  const tutor = new Tutor(events)
+  await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve(plan) })
+  current().onmessage({ setupComplete: {} } as LiveServerMessage)
+  return tutor
+}
+
+const current = () => sessions[sessions.length - 1]
+const send = (serverContent: LiveServerMessage['serverContent']) => current().onmessage({ serverContent } as LiveServerMessage)
+const audio = () => send({ modelTurn: { parts: [{ inlineData: { data: 'AAAA', mimeType: 'audio/pcm' } }] } })
+const tutorSays = (text: string) => send({ outputTranscription: { text } })
+const learnerSays = (text: string) => send({ inputTranscription: { text } })
+const turnComplete = () => send({ turnComplete: true })
+const nudgesSent = () => sessions.flatMap((s) => s.sendRealtimeInput.mock.calls).filter(([m]) => m.text === simplify).length
+const outbox = () => sessionOutbox.entries().map((e) => [e.save.turns.length, e.final])
+const grace = () => vi.advanceTimersByTimeAsync(1000)
+
+describe('Tutor transcript', () => {
+  it('keeps a tutor line whole when a learner chunk lands in the middle of it', async () => {
+    await live()
+    audio()
+    tutorSays('你好，')
+    learnerSays('我')
+    tutorSays('你要吃什么？')
+    learnerSays('要米饭')
+    expect(lines.map((l) => [l.who, l.text])).toEqual([
+      ['tutor', '你好，你要吃什么？'],
+      ['you', '我要米饭'],
+    ])
+  })
+
+  it('adds tutor text that arrives after turnComplete to that turn, then measures and translates it once', async () => {
+    await live()
+    audio()
+    tutorSays('你要')
+    turnComplete()
+    tutorSays('吃什么米饭？')
+    expect(translate).not.toHaveBeenCalled()
+    await grace()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({ text: '你要吃什么米饭？', done: true, knownShare: 1, translation: 'EN 你要吃什么米饭？' })
+    expect(translate).toHaveBeenCalledOnce()
+  })
+
+  it('measures and translates a finished line again when more of it arrives', async () => {
+    await live()
+    audio()
+    tutorSays(known)
+    turnComplete()
+    await grace()
+    tutorSays('饺子包子面条')
+    await grace()
+    expect(lines).toHaveLength(1)
+    expect(lines[0].knownShare).toBeLessThan(1)
+    expect(lines[0].translation).toBe(`EN ${known}饺子包子面条`)
+    expect(translate).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts a new line when the tutor starts a new turn', async () => {
+    await live()
+    audio()
+    tutorSays('你好')
+    turnComplete()
+    learnerSays('你好')
+    audio()
+    tutorSays('你要什么？')
+    expect(lines.map((l) => [l.who, l.text])).toEqual([
+      ['tutor', '你好'],
+      ['you', '你好'],
+      ['tutor', '你要什么？'],
+    ])
+    expect(lines[0].done).toBe(true)
+  })
+})
+
+describe('Tutor simplify nudge', () => {
+  it('sends a nudge after a tutor turn that was too hard', async () => {
+    await live()
+    audio()
+    tutorSays(veryLow)
+    turnComplete()
+    await grace()
+    expect(nudgesSent()).toBe(1)
+  })
+
+  it('holds a nudge due while reconnecting and sends it on the new session after its next turn', async () => {
+    const tutor = await live()
+    audio()
+    tutorSays(veryLow)
+    tutor.testReconnect(false)
+    await vi.waitFor(() => expect(sessions).toHaveLength(2))
+    expect(nudgesSent()).toBe(0)
+
+    current().onmessage({ setupComplete: {} } as LiveServerMessage)
+    audio()
+    tutorSays(known)
+    turnComplete()
+    await grace()
+    expect(current().sendRealtimeInput).toHaveBeenCalledWith({ text: simplify })
+    expect(nudgesSent()).toBe(1)
+  })
+
+  it("doesn't nudge after an interruption, while the learner is talking, but after the next turn", async () => {
+    await live()
+    audio()
+    tutorSays(veryLow)
+    send({ interrupted: true })
+    await grace()
+    expect(nudgesSent()).toBe(0)
+
+    learnerSays('我要米饭')
+    audio()
+    tutorSays(known)
+    turnComplete()
+    await grace()
+    expect(nudgesSent()).toBe(1)
+  })
+})
+
+describe('Tutor saving', () => {
+  it('keeps a partial record when the app goes to the background, and only sends the final one', async () => {
+    const tutor = await live()
+    audio()
+    tutorSays('你好')
+    learnerSays('你好')
+    doc.visibilityState = 'hidden'
+    documentListeners.get('visibilitychange')?.()
+    expect(outbox()).toEqual([[2, false]])
+
+    // Back in the foreground the app flushes, but this conversation is still going on here.
+    doc.visibilityState = 'visible'
+    await sessionOutbox.flush(saveSession)
+    expect(saveSession).not.toHaveBeenCalled()
+
+    turnComplete()
+    audio()
+    tutorSays('你要什么？')
+    learnerSays('米饭')
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(vi.mocked(saveSession).mock.calls[0][0].turns).toHaveLength(4)
+    expect(outbox()).toEqual([])
+  })
+
+  it('keeps a partial record on pagehide too', async () => {
+    await live()
+    learnerSays('你好')
+    windowListeners.get('pagehide')?.()
+    expect(outbox()).toEqual([[1, false]])
+  })
+
+  it('sends a partial record left by a page that died', async () => {
+    await live()
+    learnerSays('你好')
+    windowListeners.get('pagehide')?.()
+    sessionOutbox.release(sessionOutbox.entries()[0].save.id) // what a fresh page sees
+    await sessionOutbox.flush(saveSession)
+    expect((vi.mocked(saveSession).mock.calls[0][0] as SessionSave).turns).toHaveLength(1)
+  })
+
+  it('exposes the save in flight until it finishes', async () => {
+    const tutor = await live()
+    learnerSays('你好')
+    tutor.stop()
+    expect(tutor.pendingSave).not.toBeNull()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(tutor.pendingSave).toBeNull())
+  })
+})

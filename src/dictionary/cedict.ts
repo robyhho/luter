@@ -1,4 +1,5 @@
 import { convert } from 'pinyin-pro'
+import type { LookedUp } from '../live/record'
 
 /** One reading of a word in CC-CEDICT. Pinyin keeps the dictionary's tone numbers; see readable(). */
 export interface Entry {
@@ -45,6 +46,22 @@ export function tidyMeaning(meaning: string): string {
     .replace(/^CL:/, 'measure word: ')
     .replace(CROSS_REFERENCE, (_, word: string, pinyin: string) => `${word} (${readable(pinyin)})`)
     .replace(/,(?=\S)/g, ', ')
+}
+
+const GLOSS_MEANINGS = 3
+// Measure words and surnames make a poor gloss, and the server caps its length.
+const NOT_A_GLOSS = /^(CL:|surname )/
+const MAX_GLOSS = 300
+
+/** What the session record keeps of a looked-up word: its first reading, so it can come back in a later session. */
+export function lookedUp(lookups: Lookup[]): LookedUp[] {
+  return lookups.map(({ text, entries }) => {
+    const entry = entries[0]
+    if (!entry) return { word: text }
+    const meanings = entry.meanings.filter((m) => m && !NOT_A_GLOSS.test(m))
+    const gloss = (meanings.length ? meanings : entry.meanings).slice(0, GLOSS_MEANINGS).map(tidyMeaning).join('; ')
+    return { word: text, pinyin: readable(entry.pinyin), gloss: gloss.slice(0, MAX_GLOSS) }
+  })
 }
 
 /** "xian1 sheng5" → "xiān sheng". */

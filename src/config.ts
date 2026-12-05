@@ -1,7 +1,8 @@
 // Everything you might want to swap while testing lives here.
 // Live models are renamed and retired often, so never hard-code a model name elsewhere.
 
-export type Mode = 'topic' | 'fluency'
+export type { Mode } from '../shared/api'
+import type { Mode } from '../shared/api'
 
 export const config = {
   // Checked 22 Nov 2026: gemini-3.8-live is Google's recommended Live model and is

@@ -1,4 +1,6 @@
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai'
+import type { Language, SessionPlan } from '../../shared/api'
+import { saveSession, translate } from '../api'
 import { config, type Mode } from '../config'
 import { sessionPrompt, type SessionPrompt } from '../prompts'
 import { bytesToBase64 } from '../audio/base64'
@@ -7,6 +9,10 @@ import { PcmPlayer } from '../audio/player'
 import { keepScreenAwake, setAudioSession } from '../device'
 import { fetchLiveToken } from './token'
 import { IdleWatch, describeFailure, isQuotaRefusal, parseDuration, resumeSeed, type Failure } from './session'
+import { DriftWatch, driftVocabulary, summariseDrift, type DriftSummary } from './drift'
+import { sessionOutbox } from './outbox'
+import { addLookups, buildSave, hasLearnerTurn, newRecord, type LookedUp, type SessionRecord } from './record'
+import { TranslationQueue } from './translations'
 
 export type Status = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'
 
@@ -14,6 +20,12 @@ export interface Line {
   id: number
   who: 'you' | 'tutor'
   text: string
+  /** Tutor lines: true once the turn is complete and its text won't grow. */
+  done?: boolean
+  /** Finished tutor lines in topic mode: share of the Chinese words the learner knows, null with no Chinese. */
+  knownShare?: number | null
+  /** Finished tutor lines: undefined while translating, null if the translation failed. */
+  translation?: string | null
 }
 
 /** The tutor's voice as a stream, with the context it lives in, for visualisers. */
@@ -27,6 +39,11 @@ export interface StartOptions {
   topic: string
   model: string
   voice: string
+  /** Translation runs from target to support. */
+  target: Language
+  support: Language
+  /** Topic mode: the plan fetched ahead of time. Resolves to null if it couldn't be fetched. */
+  plan?: Promise<SessionPlan | null>
 }
 
 export interface TutorEvents {
@@ -40,10 +57,31 @@ export interface TutorEvents {
   audio(tap: AudioTap | null): void
   /** True while your voice isn't being sent to the tutor. */
   paused(paused: boolean): void
+  /** Topic mode: how well the tutor is staying inside what the learner knows. */
+  drift(summary: DriftSummary): void
+  /** A finished conversation reached the server, or is waiting in the outbox. */
+  saved(ok: boolean): void
+}
+
+/** One conversation's transcript and record, kept apart so a late translation or save can't touch the next one. */
+interface Conversation {
+  record: SessionRecord
+  lines: Line[]
+  /** True until the conversation ends; lookups after that aren't part of it. */
+  open: boolean
+  translations: TranslationQueue
+  drift: DriftWatch | null
+  /** Known share by tutor line id. */
+  shares: Map<number, number | null>
+  nudges: number
 }
 
 const IDLE_MESSAGE = 'Ended after a minute of quiet. Tap to start again.'
 const PAUSED_MESSAGE = 'Ended after 10 minutes paused. Tap to start again.'
+/** How long a finished conversation waits for its last translations before saving without them. */
+const TRANSLATION_WAIT_MS = 8000
+/** Transcription chunks come in no guaranteed order, so a tutor turn is measured this long after it ends. */
+const TUTOR_GRACE_MS = 600
 
 /**
  * One conversation: mic in, audio out, transcript of both sides. It can span
@@ -79,8 +117,17 @@ export class Tutor {
   private reconnectAfterTurn = false
   private goAwayTimer?: ReturnType<typeof setTimeout>
 
-  private lines: Line[] = []
+  private conv?: Conversation
+  /** The current tutor turn's line. Late text after the turn ends still goes here until the next turn starts. */
+  private tutorLine: number | null = null
+  /** The tutor line's text when it was last measured and translated. */
+  private tutorMeasured: string | null = null
+  private tutorGrace?: ReturnType<typeof setTimeout>
+  private tutorInterrupted = false
+  /** A simplify nudge waiting for a moment the tutor can take it. */
+  private heldNudge: { share: number | null } | null = null
   private nextId = 1
+  private saving: Promise<void> | null = null
 
   // Latency timing
   private lastSpeechAt = 0 // performance.now() when your voice was last above threshold
@@ -91,15 +138,34 @@ export class Tutor {
 
   async start(opts: StartOptions): Promise<void> {
     this.opts = opts
-    this.prompt = sessionPrompt(opts.mode, opts.topic)
+    this.prompt = undefined
     this.stopping = false
     this.everLive = false
     this.handle = undefined
     this.reconnectsSinceTurn = 0
-    this.kickoff = this.prompt.kickoff
     this.kickedOff = false
-    this.lines = []
+    this.tutorLine = null
+    this.tutorMeasured = null
+    this.tutorInterrupted = false
+    this.heldNudge = null
+    const conv: Conversation = {
+      record: newRecord({ id: crypto.randomUUID(), mode: opts.mode, topicId: opts.topic, plan: null, now: new Date() }),
+      lines: [],
+      open: true,
+      translations: new TranslationQueue(
+        async (text) => (await translate(text, opts.target, opts.support)).translation,
+        (id, translation) => this.patchLine(conv, id, { translation }),
+      ),
+      drift: null,
+      shares: new Map(),
+      nudges: 0,
+    }
+    this.conv = conv
+    sessionOutbox.hold(conv.record.id)
+    addEventListener('pagehide', this.keepPartial)
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
     this.events.transcript([])
+    this.events.drift(summariseDrift([], 0))
     this.events.status('connecting')
 
     try {
@@ -117,10 +183,28 @@ export class Tutor {
       this.events.audio({ context: this.ctx, stream: tap.stream })
       this.mic = await startMic(this.ctx, (c) => this.onMicChunk(c))
       this.updateIdle()
+      const plan = opts.mode === 'topic' ? await (opts.plan ?? Promise.resolve(null)) : null
+      if (this.stopping || this.conv !== conv) return // ended while the plan was loading
+      if (opts.mode === 'topic') {
+        this.events.log(
+          plan
+            ? `plan: new ${plan.newWords.map((w) => w.text).join(' ') || 'none'}, review ${plan.review.map((w) => w.text).join(' ') || 'none'}${plan.stretchTopic ? `, stretching into ${plan.stretchTopic.id}` : ''}`
+            : 'no plan, starting from the topic core words',
+        )
+        conv.record.targetWordIds = plan?.newWords.map((w) => w.id) ?? []
+        conv.drift = new DriftWatch(driftVocabulary(plan, opts.topic))
+      }
+      this.prompt = sessionPrompt(opts.mode, opts.topic, plan)
+      this.kickoff = this.prompt.kickoff
       await this.connect(token)
     } catch (err) {
       this.fail({ message: errorMessage(err) })
     }
+  }
+
+  /** The last conversation's save while it's still going to the server, so the next plan can wait for it. */
+  get pendingSave(): Promise<void> | null {
+    return this.saving
   }
 
   stop(reason?: string): void {
@@ -128,16 +212,26 @@ export class Tutor {
     this.attempt++
     this.session?.close()
     this.cleanup()
+    this.endConversation()
     this.events.status('idle', reason)
   }
 
   /** Asks the tutor to explain a word from the transcript, then carry on. False if no session is live. */
-  explain(word: string): boolean {
+  explain(word: string, words: LookedUp[] = [{ word }]): boolean {
     if (!this.ready || !this.session || !this.prompt) return false
     this.session.sendRealtimeInput({ text: this.prompt.explain(word) })
     this.idle.touch()
     this.events.log(`explain ${word}`)
+    this.lookedUp('explain', words)
     return true
+  }
+
+  /** Records words the learner looked up during the conversation, as evidence they don't know them yet. */
+  lookedUp(kind: 'tap' | 'explain', words: LookedUp[]): void {
+    const conv = this.conv
+    if (!conv?.open) return
+    addLookups(conv.record, kind, words, new Date())
+    for (const { word } of words) conv.drift?.learn(word)
   }
 
   /**
@@ -254,7 +348,118 @@ export class Tutor {
     this.attempt++
     this.session?.close()
     this.cleanup()
+    this.endConversation()
     this.events.status('error', detail)
+  }
+
+  /**
+   * Saves the conversation once it has at least one learner turn. The final record goes into the outbox
+   * before anything is sent, then waits briefly for the last translations.
+   */
+  private endConversation(): void {
+    const conv = this.conv
+    if (!conv?.open) return
+    this.finishTutorTurn()
+    conv.open = false
+    removeEventListener('pagehide', this.keepPartial)
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    const endedAt = new Date()
+    const save = buildSave(conv.record, conv.lines, endedAt)
+    if (!hasLearnerTurn(save)) {
+      sessionOutbox.release(conv.record.id)
+      this.events.log('not saved: you didn’t say anything')
+      return
+    }
+    // Still held while the translations finish, so a flush can't send this record without them.
+    sessionOutbox.put(save, true)
+    const saving = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([conv.translations.idle(), new Promise((r) => (timer = setTimeout(r, TRANSLATION_WAIT_MS)))])
+      clearTimeout(timer)
+      const ok = await sessionOutbox.send(buildSave(conv.record, conv.lines, endedAt), saveSession)
+      this.events.log(ok ? `session saved (${save.turns.length} turns)` : 'session not saved yet, will retry later')
+      this.events.saved(ok)
+    })()
+    this.saving = saving
+    void saving.finally(() => {
+      if (this.saving === saving) this.saving = null
+    })
+  }
+
+  /**
+   * The page may never come back: iOS can kill a hidden home screen app, often after only a visibilitychange,
+   * so keep what we have so far. The outbox holds this conversation, so the partial is only sent if this page dies.
+   */
+  private keepPartial = (): void => {
+    const conv = this.conv
+    if (!conv?.open) return
+    const save = buildSave(conv.record, conv.lines, new Date())
+    if (hasLearnerTurn(save)) sessionOutbox.put(save, false)
+  }
+
+  private onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') this.keepPartial()
+  }
+
+  /** The tutor started speaking again, so the turn before it is over and new text gets a new line. */
+  private beginTutorTurn(): void {
+    if (this.tutorLine !== null) this.finishTutorTurn()
+    this.tutorLine = null
+    this.tutorMeasured = null
+    this.tutorInterrupted = false
+  }
+
+  /** Measures and translates the tutor's line once its late text has had time to arrive. */
+  private settleTutorTurn(): void {
+    clearTimeout(this.tutorGrace)
+    this.tutorGrace = setTimeout(() => this.finishTutorTurn(), TUTOR_GRACE_MS)
+  }
+
+  /**
+   * Marks the tutor's line finished, then measures and translates it in the background. Run again after
+   * late text, it measures and translates the longer line in place of the first.
+   */
+  private finishTutorTurn(): void {
+    clearTimeout(this.tutorGrace)
+    const conv = this.conv
+    const line = conv?.lines.find((l) => l.id === this.tutorLine)
+    if (!conv || !line) return
+    const text = line.text.trim()
+    if (text === this.tutorMeasured) return
+    this.tutorMeasured = text
+    let knownShare: number | null | undefined
+    if (conv.drift) {
+      const check = conv.drift.check(line.text, line.id)
+      knownShare = check.share
+      conv.shares.set(line.id, check.share)
+      if (check.nudge) this.heldNudge = { share: check.share }
+      this.sendHeldNudge(conv)
+      this.events.drift(summariseDrift([...conv.shares.values()], conv.nudges))
+    }
+    this.patchLine(conv, line.id, { done: true, translation: undefined, ...(knownShare !== undefined ? { knownShare } : {}) })
+    if (text) conv.translations.add(line.id, text)
+  }
+
+  /**
+   * A nudge sent while the socket is closing is lost, and one sent after an interruption or while the tutor
+   * is talking lands on top of someone speaking, so it waits for the end of a tutor turn on a ready session.
+   */
+  private sendHeldNudge(conv: Conversation): void {
+    if (!this.heldNudge || !this.prompt?.simplify) return
+    const known = `${Math.round((this.heldNudge.share ?? 0) * 100)}% known`
+    if (!this.ready || !this.session || this.reconnecting || this.tutorInterrupted || this.modelTurnOpen || !conv.open) {
+      this.events.log(`tutor drifted (${known}), nudge held for the next turn`)
+      return
+    }
+    this.session.sendRealtimeInput({ text: this.prompt.simplify })
+    this.heldNudge = null
+    conv.nudges += 1
+    this.events.log(`simplify nudge (${known})`)
+  }
+
+  private patchLine(conv: Conversation, id: number, patch: Partial<Line>): void {
+    conv.lines = conv.lines.map((l) => (l.id === id ? { ...l, ...patch } : l))
+    if (conv === this.conv) this.events.transcript(conv.lines)
   }
 
   /** Moves the conversation onto a new Live session, keeping the mic, audio and transcript. */
@@ -278,12 +483,13 @@ export class Tutor {
     this.ready = false
     this.attempt++ // so the old socket's close is ignored
     old?.close()
+    this.finishTutorTurn() // late text from the old socket won't come now
     void this.retry()
   }
 
   private async retry(): Promise<void> {
     if (this.reconnecting === 'fresh') {
-      this.kickoff = resumeSeed(this.lines, config.resumeSeedTurns)
+      this.kickoff = resumeSeed(this.conv?.lines ?? [], config.resumeSeedTurns)
       this.kickedOff = false
     }
     try {
@@ -347,12 +553,16 @@ export class Tutor {
       this.awaitingFirstAudio = true
       this.modelTurnOpen = false
       this.events.log('interrupted')
+      this.tutorInterrupted = true
+      this.settleTutorTurn()
     }
 
     for (const part of sc?.modelTurn?.parts ?? []) {
       const data = part.inlineData?.data
       if (!data || !this.player || !this.ctx) continue
+      const newTurn = !this.modelTurnOpen
       this.modelTurnOpen = true
+      if (newTurn) this.beginTutorTurn()
       this.idle.touch()
       const startAt = this.player.enqueue(data)
       if (this.awaitingFirstAudio) {
@@ -374,6 +584,7 @@ export class Tutor {
       this.awaitingFirstAudio = true
       this.modelTurnOpen = false
       this.reconnectsSinceTurn = 0
+      this.settleTutorTurn()
       if (this.reconnectAfterTurn) this.reconnect('goAway')
     }
 
@@ -410,13 +621,24 @@ export class Tutor {
   }
 
   private append(who: Line['who'], text: string): void {
-    const last = this.lines[this.lines.length - 1]
-    if (last && last.who === who) {
-      this.lines = [...this.lines.slice(0, -1), { ...last, text: last.text + text }]
+    const conv = this.conv
+    if (!conv) return
+    if (who === 'tutor') {
+      // By id, not position: a late learner chunk may have landed after the tutor's line.
+      if (conv.lines.some((l) => l.id === this.tutorLine)) {
+        conv.lines = conv.lines.map((l) => (l.id === this.tutorLine ? { ...l, text: l.text + text } : l))
+      } else {
+        this.tutorLine = this.nextId
+        this.tutorMeasured = null
+        conv.lines = [...conv.lines, { id: this.nextId++, who, text: text.trimStart() }]
+      }
+      if (!this.modelTurnOpen) this.settleTutorTurn() // late text for a turn that has ended
     } else {
-      this.lines = [...this.lines, { id: this.nextId++, who, text: text.trimStart() }]
+      const last = conv.lines[conv.lines.length - 1]
+      if (last?.who === 'you') conv.lines = [...conv.lines.slice(0, -1), { ...last, text: last.text + text }]
+      else conv.lines = [...conv.lines, { id: this.nextId++, who, text: text.trimStart() }]
     }
-    this.events.transcript(this.lines)
+    this.events.transcript(conv.lines)
   }
 }
 

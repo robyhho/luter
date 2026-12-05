@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { config, type Mode } from '@/config'
-import { languages } from '@/prompts'
+import { Check, LoaderCircle } from 'lucide-react'
+import type { Language, Profile, ProfileUpdate, TopicSummary } from '../../shared/api'
+import { config } from '@/config'
+import type { DriftSummary } from '@/live/drift'
+import { languageName, profileFor } from '@/profile'
 import { Button } from '@/components/ui/button'
+import { PracticeChoice } from '@/components/practice-choice'
 
 export interface LatencyStats {
   count: number
@@ -15,14 +19,18 @@ interface SettingsSheetProps {
   open: boolean
   onClose(): void
   running: boolean
-  mode: Mode
-  onModeChange(mode: Mode): void
+  profile: Profile
+  /** Known topics first. */
+  topics: TopicSummary[]
+  onSaveProfile(update: ProfileUpdate): Promise<void>
   model: string
   onModelChange(model: string): void
   voice: string
   onVoiceChange(voice: string): void
   latencies: number[]
   stats: LatencyStats | null
+  /** Topic mode only: how well the tutor stayed inside the words the learner knows. */
+  drift?: DriftSummary
   log: string[]
   /** Builds the session report; absent until there is a transcript to copy. */
   report?: () => string
@@ -30,7 +38,7 @@ interface SettingsSheetProps {
   onTestReconnect?: (fresh: boolean) => void
 }
 
-/** Bottom sheet for everything that isn't the conversation: mode, voice, model and the measuring tools. */
+/** Bottom sheet for everything that isn't the conversation: profile, voice, model and the measuring tools. */
 export function SettingsSheet(props: SettingsSheetProps) {
   const { open, onClose, running, stats, latencies } = props
   const ref = useRef<HTMLDialogElement>(null)
@@ -66,37 +74,11 @@ export function SettingsSheet(props: SettingsSheetProps) {
           </Button>
         </div>
 
+        {running && <p className="text-sm text-muted-foreground">End the conversation to change these.</p>}
+
+        <ProfileSection profile={props.profile} topics={props.topics} running={running} onSave={props.onSaveProfile} />
+
         <section className="space-y-3">
-          {running && (
-            <p className="text-sm text-muted-foreground">End the conversation to change these.</p>
-          )}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <span id="learning-label" className="text-base">
-                Learning
-              </span>
-              <div
-                role="radiogroup"
-                aria-labelledby="learning-label"
-                className="grid w-3/5 grid-cols-2 gap-1 rounded-lg bg-muted p-1"
-              >
-                {(Object.keys(languages) as Mode[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={props.mode === m}
-                    disabled={running}
-                    onClick={() => props.onModeChange(m)}
-                    className="h-9 rounded-md text-base transition-colors disabled:opacity-50 aria-checked:bg-background aria-checked:font-medium aria-checked:shadow-sm"
-                  >
-                    {languages[m].learning}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <p className="text-right text-sm text-muted-foreground">Help comes in {languages[props.mode].help}.</p>
-          </div>
           <Field label="Voice">
             <Select value={props.voice} disabled={running} onChange={props.onVoiceChange}>
               {config.voices.map((v) => (
@@ -126,6 +108,19 @@ export function SettingsSheet(props: SettingsSheetProps) {
             </dl>
           ) : (
             <p className="text-sm text-muted-foreground">Shows up after your first reply.</p>
+          )}
+          {props.drift && (
+            <>
+              <h3 className="pt-2 text-sm font-medium">Staying at your level</h3>
+              {props.drift.average === null ? (
+                <p className="text-sm text-muted-foreground">Shows up after the tutor's first turn.</p>
+              ) : (
+                <dl className="grid grid-cols-2 gap-2 text-center">
+                  <Stat label="Words you know" value={`${Math.round(props.drift.average * 100)}%`} />
+                  <Stat label="Asked to simplify" value={String(props.drift.nudges)} />
+                </dl>
+              )}
+            </>
           )}
           <Button variant="outline" className="h-11 w-full text-base" disabled={!props.report} onClick={copyReport}>
             {copied ? 'Copied' : 'Copy session report'}
@@ -182,6 +177,133 @@ export function SettingsSheet(props: SettingsSheetProps) {
         </p>
       </div>
     </dialog>
+  )
+}
+
+function ProfileSection({
+  profile,
+  topics,
+  running,
+  onSave,
+}: {
+  profile: Profile
+  topics: TopicSummary[]
+  running: boolean
+  onSave(update: ProfileUpdate): Promise<void>
+}) {
+  const [changing, setChanging] = useState(false)
+  const [adding, setAdding] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const known = topics.filter((t) => t.known)
+  const unknown = topics.filter((t) => !t.known)
+
+  async function save(update: ProfileUpdate) {
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(update)
+      return true
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function changePractice(target: Language) {
+    if (target === profile.targetLanguage) return setChanging(false)
+    if (await save(profileFor(target))) setChanging(false)
+  }
+
+  async function addTopics() {
+    if (await save({ ...profile, knownTopicIds: adding })) setAdding([])
+  }
+
+  const locked = running || saving
+
+  return (
+    <section className="space-y-5">
+      <div className="space-y-3">
+        <h3 className="text-sm font-medium">What you practise</h3>
+        {changing ? (
+          <PracticeChoice value={profile.targetLanguage} disabled={locked} onChange={(t) => void changePractice(t)} />
+        ) : (
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-base">
+                {languageName[profile.targetLanguage]}, with {languageName[profile.supportLanguage]} help
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {profile.mode === 'topic' ? 'Conversations follow a topic you pick.' : 'Conversations are a free chat.'}
+              </p>
+            </div>
+            <Button variant="outline" className="h-11 px-4 text-base" disabled={locked} onClick={() => setChanging(true)}>
+              Change
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {profile.mode === 'topic' && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-medium">Topics I can already handle</h3>
+          {known.length ? (
+            <ul className="flex flex-wrap gap-2">
+              {known.map((t) => (
+                <li key={t.id} className="flex h-9 items-center gap-1.5 rounded-full bg-muted px-3 text-sm">
+                  <Check className="size-3.5" strokeWidth={3} aria-hidden />
+                  {t.label}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">None yet. Add one once you can chat about it.</p>
+          )}
+          {unknown.length > 0 && (
+            <details className="space-y-3">
+              <summary className="cursor-pointer py-2 text-sm text-muted-foreground">Add topics</summary>
+              <div role="group" aria-label="Topics to add" className="flex flex-wrap gap-2">
+                {unknown.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={adding.includes(t.id)}
+                    disabled={locked}
+                    onClick={() =>
+                      setAdding((prev) => (prev.includes(t.id) ? prev.filter((p) => p !== t.id) : [...prev, t.id]))
+                    }
+                    className="h-10 rounded-full border px-3.5 text-sm transition-colors disabled:opacity-50 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Your tutor treats their everyday words as ones you know. Topics can't be removed once added.
+              </p>
+              <Button className="h-11 w-full text-base" disabled={locked || adding.length === 0} onClick={() => void addTopics()}>
+                {saving ? (
+                  <LoaderCircle className="size-5 animate-spin" aria-label="Saving" />
+                ) : adding.length > 1 ? (
+                  `Add ${adding.length} topics`
+                ) : (
+                  'Add topic'
+                )}
+              </Button>
+            </details>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          Couldn't save: {error}
+        </p>
+      )}
+    </section>
   )
 }
 

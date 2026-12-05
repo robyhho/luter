@@ -1,0 +1,63 @@
+import { MAX_SESSION_TURNS, MAX_TURN_TEXT, type Mode, type SessionPlan, type SessionSave } from '../../shared/api'
+import type { Line } from './tutor'
+
+/** What's known about a conversation apart from its transcript, from the moment it starts. */
+export interface SessionRecord {
+  id: string
+  mode: Mode
+  topicId: string | null
+  targetWordIds: number[]
+  startedAt: string
+  lookups: SessionSave['lookups']
+}
+
+/** A word the learner looked up, with what the dictionary said about it when it had an entry. */
+export interface LookedUp {
+  word: string
+  pinyin?: string
+  gloss?: string
+}
+
+export function newRecord(o: { id: string; mode: Mode; topicId: string; plan: SessionPlan | null; now: Date }): SessionRecord {
+  return {
+    id: o.id,
+    mode: o.mode,
+    topicId: o.mode === 'topic' ? o.topicId : null,
+    targetWordIds: o.plan?.newWords.map((w) => w.id) ?? [],
+    startedAt: o.now.toISOString(),
+    lookups: [],
+  }
+}
+
+/** One lookup per word: a tap then Explain on the same word is one sign the learner doesn't know it, not two. */
+export function addLookups(record: SessionRecord, kind: 'tap' | 'explain', words: LookedUp[], now: Date): void {
+  const at = now.toISOString()
+  for (const { word, pinyin, gloss } of words) {
+    const i = record.lookups.findIndex((l) => l.word === word)
+    const lookup = { word, kind, at, ...(pinyin && gloss ? { pinyin, gloss } : {}) }
+    if (i < 0) record.lookups.push(lookup)
+    else if (kind === 'explain' && record.lookups[i].kind === 'tap') record.lookups[i] = { ...record.lookups[i], ...lookup }
+  }
+}
+
+/** Within the server's caps, keeping the latest turns, so a long session is trimmed rather than refused. */
+export function buildSave(record: SessionRecord, lines: Line[], endedAt: Date): SessionSave {
+  return {
+    ...record,
+    endedAt: endedAt.toISOString(),
+    turns: lines
+      .filter((l) => l.text.trim())
+      .slice(-MAX_SESSION_TURNS)
+      .map((l) => ({
+        who: l.who === 'you' ? 'learner' : 'tutor',
+        text: l.text.trim().slice(0, MAX_TURN_TEXT),
+        ...(typeof l.translation === 'string' ? { translation: l.translation.slice(0, MAX_TURN_TEXT) } : {}),
+        ...(typeof l.knownShare === 'number' ? { knownShare: l.knownShare } : {}),
+      })),
+    lookups: [...record.lookups],
+  }
+}
+
+export function hasLearnerTurn(save: SessionSave): boolean {
+  return save.turns.some((t) => t.who === 'learner')
+}

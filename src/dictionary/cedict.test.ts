@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lookupWord, parse, readable, tidyMeaning, type Entry } from './cedict'
+import { lookedUp, lookupWord, parse, readable, tidyMeaning, type Entry } from './cedict'
 
 const sample = [
   '# CC-CEDICT, licensed CC BY-SA 4.0',
@@ -58,5 +58,26 @@ describe('readable', () => {
     expect(readable('ni3 hao3')).toBe('nǐ hǎo')
     expect(readable('xian1 sheng5')).toBe('xiān sheng')
     expect(readable('nü3 er2')).toBe('nǚ ér')
+  })
+})
+
+describe('lookedUp', () => {
+  it('gives each word its first reading, with tone marks and a short gloss', () => {
+    const result = lookedUp([
+      {
+        text: '筷子',
+        entries: [{ pinyin: 'kuai4 zi5', meanings: ['chopsticks', 'CL:對|对[dui4],根[gen1],把[ba3],雙|双[shuang1]'] }],
+      },
+    ])
+    expect(result).toEqual([{ word: '筷子', pinyin: 'kuài zi', gloss: 'chopsticks' }])
+  })
+
+  it('keeps at most three meanings', () => {
+    const [w] = lookedUp([{ text: '打', entries: [{ pinyin: 'da3', meanings: ['to hit', 'to play', 'to make', 'to fetch'] }] }])
+    expect(w.gloss).toBe('to hit; to play; to make')
+  })
+
+  it('keeps a word the dictionary does not have, without pinyin or gloss', () => {
+    expect(lookedUp([{ text: '吖', entries: [] }])).toEqual([{ word: '吖' }])
   })
 })

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { lookup, readable, tidyMeaning, type Lookup } from './cedict'
+import type { LookedUp } from '@/live/record'
+import { lookedUp, lookup, readable, tidyMeaning, type Lookup } from './cedict'
 
 export interface WordCardProps {
   word: string
   /** False while no conversation is live: the tutor can't be asked. */
   canExplain: boolean
+  /** Once per word shown, with what the dictionary had, or just the word if it couldn't be loaded. */
+  onLookedUp(words: LookedUp[]): void
   onExplain(): void
   onClose(): void
 }
@@ -15,21 +18,28 @@ const MAX_READINGS = 3
 const MAX_MEANINGS = 4
 
 /** Meaning of a tapped word, docked above the main button so it stays in thumb reach. Loaded lazily. */
-export default function WordCard({ word, canExplain, onExplain, onClose }: WordCardProps) {
+export default function WordCard({ word, canExplain, onLookedUp, onExplain, onClose }: WordCardProps) {
   const [result, setResult] = useState<{ word: string; lookups?: Lookup[]; error?: boolean }>()
 
   useEffect(() => {
     let current = true
     lookup(word).then(
-      (lookups) => current && setResult({ word, lookups }),
+      (lookups) => {
+        if (!current) return
+        setResult({ word, lookups })
+        onLookedUp(lookedUp(lookups))
+      },
       (err) => {
         console.warn('[luter] dictionary', err)
-        if (current) setResult({ word, error: true })
+        if (!current) return
+        setResult({ word, error: true })
+        onLookedUp([{ word }])
       },
     )
     return () => {
       current = false
     }
+    // Only a new word is a new lookup; onLookedUp changes on every render.
   }, [word])
 
   const found = result?.word === word ? result : undefined

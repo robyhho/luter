@@ -1,8 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
+import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary } from '../shared/api'
 import { config, type Mode } from './config'
-import { sessionLabel, topics } from './prompts'
+import { getMe, getPlan, getTopics, putProfile, saveSession } from './api'
+import { cachedProfile, defaultTopic, orderTopics, pickerTopics, rememberProfile } from './profile'
 import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
+import { summariseDrift, type DriftSummary } from './live/drift'
+import { sessionOutbox } from './live/outbox'
+import type { LookedUp } from './live/record'
 import { Button } from '@/components/ui/button'
 import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer'
 import {
@@ -16,6 +21,10 @@ import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
 
 const LineText = lazy(() => import('./transcript/line-text'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
+const Onboarding = lazy(() => import('./onboarding'))
+
+/** Start never waits longer than this for a plan that's still loading; it uses the topic's core words instead. */
+const PLAN_WAIT_MS = 4000
 
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'paused' | 'error'
 
@@ -25,8 +34,84 @@ const firstTimeHint: Record<Mode, string> = {
 }
 
 export function App() {
-  const [mode, setMode] = useState<Mode>(() => (remembered('luter.mode') === 'fluency' ? 'fluency' : 'topic'))
-  const [topic, setTopic] = useState(() => remembered('luter.topic') ?? topics[0].id)
+  const [cache] = useState(cachedProfile)
+  const [me, setMe] = useState<Me | null>(cache?.me ?? null)
+  const [topics, setTopics] = useState<TopicSummary[] | null>(cache?.topics ?? null)
+  const [loadError, setLoadError] = useState('')
+
+  const load = useCallback(async (fresh?: Me) => {
+    setLoadError('')
+    if (fresh) setMe(fresh)
+    try {
+      const [m, t] = await Promise.all([fresh ?? getMe(), getTopics()])
+      setMe(m)
+      setTopics(t)
+      rememberProfile(m, t)
+    } catch (e) {
+      // With a cached profile the learner carries on; any real problem shows up when they start talking.
+      setLoadError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function saveProfile(update: ProfileUpdate) {
+    await load(await putProfile(update))
+  }
+
+  if (!me || !topics) {
+    return loadError ? (
+      <Splash title="Couldn't load your profile" detail={loadError} onRetry={() => void load()} />
+    ) : (
+      <Splash title="Getting things ready…" />
+    )
+  }
+  if (!me.profile) {
+    return (
+      <Suspense fallback={<Splash title="Getting things ready…" />}>
+        <Onboarding topics={topics} onDone={(m) => void load(m)} />
+      </Suspense>
+    )
+  }
+  return <MainScreen profile={me.profile} topics={topics} onSaveProfile={saveProfile} />
+}
+
+function Splash({ title, detail, onRetry }: { title: string; detail?: string; onRetry?: () => void }) {
+  return (
+    <div className="flex h-dvh flex-col bg-background px-5 pt-[env(safe-area-inset-top)] pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+      <div role="status" className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
+        <img src="/mascot.png" alt="" className={`size-28 ${onRetry ? '' : 'motion-safe:animate-pulse'}`} />
+        <div className="max-w-xs space-y-1">
+          <h1 className="text-lg font-semibold">{title}</h1>
+          {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
+        </div>
+      </div>
+      {onRetry && (
+        <Button className="h-14 w-full rounded-full text-base" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function MainScreen({
+  profile,
+  topics,
+  onSaveProfile,
+}: {
+  profile: Profile
+  topics: TopicSummary[]
+  onSaveProfile(update: ProfileUpdate): Promise<void>
+}) {
+  const mode = profile.mode
+  const ordered = useMemo(() => orderTopics(topics), [topics])
+  const [lastTopic, setLastTopic] = useState(() => remembered('luter.topic'))
+  const topic = defaultTopic(ordered, lastTopic)
+  const topicLabel = ordered.find((t) => t.id === topic)?.label
+  const label = mode === 'topic' ? `Mandarin · ${topicLabel ?? 'Pick a topic'}` : 'English · Casual chat'
   const [model, setModel] = useState(config.model)
   const [voice, setVoice] = useState(() => config.defaultVoice[mode])
   const [status, setStatus] = useState<Status>('idle')
@@ -39,7 +124,17 @@ export function App() {
   const [latencies, setLatencies] = useState<number[]>([])
   const [log, setLog] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [drift, setDrift] = useState<DriftSummary>(() => summariseDrift([], 0))
+  const [planVersion, setPlanVersion] = useState(0)
+  const planRef = useRef<{ topic: string; plan: Promise<SessionPlan | null> } | null>(null)
+  const lookedUpRef = useRef<{ word: string; words: LookedUp[] } | null>(null)
   const tutorRef = useRef<Tutor | null>(null)
+
+  // The learner's vocabulary or topics changed, so the plan fetched before is out of date.
+  const refreshPlan = useCallback(() => {
+    planRef.current = null
+    setPlanVersion((v) => v + 1)
+  }, [])
 
   if (!tutorRef.current) {
     tutorRef.current = new Tutor({
@@ -57,6 +152,38 @@ export function App() {
       speaking: setSpeaking,
       audio: setTap,
       paused: setPaused,
+      drift: setDrift,
+      saved: (ok) => ok && refreshPlan(),
+    })
+  }
+
+  // Fetched ahead of time so pressing Start isn't slowed down by it.
+  useEffect(() => {
+    if (mode === 'topic' && topic) planRef.current = { topic, plan: loadPlan(topic) }
+  }, [mode, topic, planVersion])
+
+  // Sessions that couldn't be saved yet, or were cut off when the app closed: retried at launch, back in the
+  // foreground and when the network returns, since a home screen app can stay open for days.
+  useEffect(() => {
+    const flush = (refresh: boolean) =>
+      void sessionOutbox.flush(saveSession).then((sent) => (sent || refresh) && refreshPlan())
+    // Coming back is also a new day for strength decay, so the plan is fetched again either way.
+    const onVisible = () => document.visibilityState === 'visible' && flush(true)
+    const onOnline = () => flush(false)
+    flush(false)
+    document.addEventListener('visibilitychange', onVisible)
+    addEventListener('online', onOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      removeEventListener('online', onOnline)
+    }
+  }, [refreshPlan])
+
+  function loadPlan(id: string): Promise<SessionPlan | null> {
+    return getPlan(id).catch((err) => {
+      console.warn('[luter] plan', err)
+      if (planRef.current?.topic === id) planRef.current = null // so the next Start tries again
+      return null
     })
   }
 
@@ -72,21 +199,43 @@ export function App() {
   const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
   const stats = useMemo(() => summarise(latencies), [latencies])
 
-  function changeMode(m: Mode) {
-    setMode(m)
-    setVoice(config.defaultVoice[m])
-    remember('luter.mode', m)
+  // A new way of practising gets that mode's own default voice.
+  const [voiceMode, setVoiceMode] = useState(mode)
+  if (voiceMode !== mode) {
+    setVoiceMode(mode)
+    setVoice(config.defaultVoice[mode])
+  }
+
+  async function saveProfile(update: ProfileUpdate) {
+    await onSaveProfile(update)
+    refreshPlan()
   }
 
   function changeTopic(id: string) {
-    setTopic(id)
+    setLastTopic(id)
     remember('luter.topic', id)
   }
 
   function start() {
     setLatencies([])
     setLog([])
-    void tutorRef.current?.start({ mode, topic, model, voice })
+    let plan: Promise<SessionPlan | null> | undefined
+    if (mode === 'topic' && topic) {
+      const current = () => (planRef.current?.topic === topic ? planRef.current.plan : loadPlan(topic))
+      // A plan fetched before the last session's save finished doesn't know what that session taught.
+      const saving = tutorRef.current?.pendingSave
+      const fetched = saving ? saving.then(current, current) : current()
+      plan = Promise.race([fetched, new Promise<null>((resolve) => setTimeout(() => resolve(null), PLAN_WAIT_MS))])
+    }
+    void tutorRef.current?.start({
+      mode,
+      topic: topic ?? '',
+      model,
+      voice,
+      target: profile.targetLanguage,
+      support: profile.supportLanguage,
+      plan,
+    })
   }
 
   function mainAction() {
@@ -98,15 +247,21 @@ export function App() {
   function report() {
     return [
       `Luter phase 0 session, ${new Date().toISOString()}`,
-      `Practising: ${sessionLabel(mode, topic)}`,
+      `Practising: ${label}`,
       `Model: ${model}`,
       `Voice: ${voice}`,
       `VAD silence: ${config.vadSilenceMs}ms`,
       `Latency: ${stats ? `${stats.count} turns, median ${stats.median}ms, best ${stats.min}ms, worst ${stats.max}ms, ${stats.underOneSecond}% under 1s` : 'none measured'}`,
       `All latencies: ${latencies.join(', ')}`,
+      ...(mode === 'topic'
+        ? [`Known words: ${drift.average === null ? 'not measured' : `${percent(drift.average)} on average`}, ${drift.nudges} simplify nudges`]
+        : []),
       '',
       'Transcript:',
-      ...lines.map((l) => `${l.who === 'you' ? 'You' : 'Tutor'}: ${l.text}`),
+      ...lines.flatMap((l) => [
+        `${l.who === 'you' ? 'You' : `Tutor${typeof l.knownShare === 'number' ? ` (${percent(l.knownShare)} known)` : ''}`}: ${l.text}`,
+        ...(l.translation ? [`  = ${l.translation}`] : []),
+      ]),
     ].join('\n')
   }
 
@@ -120,7 +275,7 @@ export function App() {
           onClick={() => setSettingsOpen(true)}
         >
           <h1 className="text-base leading-tight font-semibold">Luter</h1>
-          <p className="truncate text-sm text-muted-foreground">{sessionLabel(mode, topic)}</p>
+          <p className="truncate text-sm text-muted-foreground">{label}</p>
         </button>
         <Button
           variant="ghost"
@@ -164,6 +319,7 @@ export function App() {
                       }
                     />
                   </Suspense>
+                  {l.who === 'tutor' && l.done && <Translation text={l.translation} />}
                 </MessageContent>
                 {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
               </Message>
@@ -175,15 +331,20 @@ export function App() {
 
       <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
         {mode === 'topic' && !running && !selectedWord && (
-          <TopicPicker value={topic} onChange={changeTopic} />
+          <TopicPicker topics={ordered} value={topic} onChange={changeTopic} />
         )}
         {selectedWord && (
           <Suspense fallback={null}>
             <WordCard
               word={selectedWord.word}
               canExplain={status === 'live'}
+              onLookedUp={(words) => {
+                lookedUpRef.current = { word: selectedWord.word, words }
+                tutorRef.current?.lookedUp('tap', words)
+              }}
               onExplain={() => {
-                tutorRef.current?.explain(selectedWord.word)
+                const looked = lookedUpRef.current?.word === selectedWord.word ? lookedUpRef.current.words : undefined
+                tutorRef.current?.explain(selectedWord.word, looked)
                 setSelectedWord(null)
               }}
               onClose={() => setSelectedWord(null)}
@@ -242,14 +403,16 @@ export function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         running={running}
-        mode={mode}
-        onModeChange={changeMode}
+        profile={profile}
+        topics={ordered}
+        onSaveProfile={saveProfile}
         model={model}
         onModelChange={setModel}
         voice={voice}
         onVoiceChange={setVoice}
         latencies={latencies}
         stats={stats}
+        drift={mode === 'topic' ? drift : undefined}
         log={log}
         report={lines.length > 0 ? report : undefined}
         onTestReconnect={status === 'live' ? (fresh) => tutorRef.current?.testReconnect(fresh) : undefined}
@@ -258,21 +421,69 @@ export function App() {
   )
 }
 
-function TopicPicker({ value, onChange }: { value: string; onChange(id: string): void }) {
+/** The tutor line in the support language, hidden until asked for so it doesn't replace listening. */
+function Translation({ text }: { text: string | null | undefined }) {
+  const [shown, setShown] = useState(false)
+  if (text === null) return <p className="text-sm text-muted-foreground">Translation unavailable</p>
+  if (!shown) {
+    return (
+      <button
+        type="button"
+        onClick={() => setShown(true)}
+        className="-my-1 min-h-8 self-start rounded-md text-left text-sm text-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Show translation
+      </button>
+    )
+  }
   return (
-    <div role="radiogroup" aria-label="Topic" className="flex max-w-sm flex-wrap justify-center gap-2 pb-1">
-      {topics.map((t) => (
+    <p className="text-sm text-muted-foreground" aria-live="polite">
+      {text ?? 'Translating…'}
+    </p>
+  )
+}
+
+function TopicPicker({
+  topics,
+  value,
+  onChange,
+}: {
+  topics: TopicSummary[]
+  value: string | null
+  onChange(id: string): void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const shown = pickerTopics(topics, value, expanded)
+  return (
+    <div role="radiogroup" aria-label="Topic" className="flex max-h-[30dvh] max-w-sm flex-wrap justify-center gap-2 overflow-y-auto pb-1">
+      {shown.map((t) => (
         <button
           key={t.id}
           type="button"
           role="radio"
           aria-checked={t.id === value}
-          onClick={() => onChange(t.id)}
-          className="h-10 rounded-full border px-3.5 text-sm transition-colors aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
+          aria-description={t.known ? 'You can chat about this' : undefined}
+          onClick={() => {
+            onChange(t.id)
+            setExpanded(false)
+          }}
+          className="flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
         >
+          {t.known && <Check className="size-3.5" strokeWidth={3} aria-hidden />}
           {t.label}
         </button>
       ))}
+      {shown.length < topics.length && (
+        <button
+          type="button"
+          aria-expanded={false}
+          onClick={() => setExpanded(true)}
+          className="flex h-10 items-center gap-1 rounded-full px-3.5 text-sm text-muted-foreground"
+        >
+          More topics
+          <ChevronDown className="size-4" aria-hidden />
+        </button>
+      )}
     </div>
   )
 }
@@ -318,6 +529,10 @@ function statusText(phase: Phase, detail: string, speaking: boolean): string {
     case 'error':
       return detail || 'Something went wrong. Tap to try again.'
   }
+}
+
+function percent(share: number): string {
+  return `${Math.round(share * 100)}%`
 }
 
 function summarise(values: number[]): LatencyStats | null {

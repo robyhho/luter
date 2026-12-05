@@ -1,99 +1,67 @@
+import type { PlanWord, SessionPlan } from '../shared/api'
+import { topics as allTopics, type Topic } from '../shared/topics'
 import type { Mode } from './config'
 
-// Phase 2 builds these from the learner profile: known topics, weak words and new target words.
-
-export interface Topic {
-  id: string
-  label: string
-  /** Who the tutor is and where, written as the start of the system prompt. */
-  scene: string
-  /** Simple words the tutor should lean on, HSK 1 to 2. */
-  words: string
-  /** How the tutor opens, the last line of the system prompt. */
-  opening: string
-}
-
-export const topics: Topic[] = [
-  {
-    id: 'food',
-    label: 'Ordering food',
-    scene: 'You are 小林 (Xiǎo Lín), a friendly waiter in a small Chinese restaurant. The learner is ordering food and drink.',
-    words: '你好, 要, 吃, 喝, 什么, 米饭, 面条, 饺子, 包子, 茶, 水, 可乐, 咖啡, 好吃, 多少钱, 几个, 一碗, 一杯, 谢谢',
-    opening: 'Start by greeting them and asking what they would like to eat.',
-  },
-  {
-    id: 'classes',
-    label: 'Classes',
-    scene: 'You are 王明 (Wáng Míng), a friendly classmate chatting with the learner after a lesson. You talk about classes, teachers, homework and the school day.',
-    words: '上课, 下课, 老师, 同学, 学习, 中文, 英文, 作业, 考试, 难, 容易, 喜欢, 今天, 明天, 几点, 星期',
-    opening: 'Start by saying hello and asking what class they just had.',
-  },
-  {
-    id: 'family',
-    label: 'Family',
-    scene: 'You are 李华 (Lǐ Huá), a friendly new acquaintance getting to know the learner. You chat about family: who is in it, where they live and what they do.',
-    words: '家, 爸爸, 妈妈, 哥哥, 姐姐, 弟弟, 妹妹, 有, 没有, 几口人, 住, 工作, 几岁, 名字, 喜欢, 一起',
-    opening: 'Start by saying hello and asking how many people are in their family.',
-  },
-  {
-    id: 'shopping',
-    label: 'Shopping',
-    scene: 'You are 张阿姨 (Zhāng āyí), a friendly stallholder at a market selling fruit and everyday things. The learner is buying something.',
-    words: '买, 卖, 多少钱, 块, 太贵了, 便宜, 苹果, 香蕉, 斤, 个, 要, 不要, 还要, 别的, 给你, 谢谢',
-    opening: 'Start by greeting them and asking what they would like to buy.',
-  },
-  {
-    id: 'hobbies',
-    label: 'Hobbies',
-    scene: 'You are 小陈 (Xiǎo Chén), a friendly new acquaintance. You chat about what you both like doing in your free time.',
-    words: '喜欢, 爱好, 看书, 看电影, 听音乐, 唱歌, 跑步, 打球, 游泳, 做饭, 有时候, 常常, 一起, 好玩',
-    opening: 'Start by saying hello and asking what they like doing in their free time.',
-  },
-  {
-    id: 'weekend',
-    label: 'Weekend plans',
-    scene: 'You are 小周 (Xiǎo Zhōu), a friendly friend making plans with the learner for the weekend.',
-    words: '周末, 星期六, 星期天, 上午, 下午, 晚上, 去, 想, 一起, 吃饭, 看电影, 公园, 有空, 几点, 好啊, 可以',
-    opening: 'Start by saying hello and asking what they are doing this weekend.',
-  },
-  {
-    id: 'weather',
-    label: 'Weather',
-    scene: 'You are 小刘 (Xiǎo Liú), a friendly neighbour making small talk about the weather and the seasons.',
-    words: '天气, 今天, 明天, 冷, 热, 下雨, 下雪, 晴天, 刮风, 很, 有点儿, 喜欢, 春天, 夏天, 秋天, 冬天',
-    opening: 'Start by saying hello and asking what the weather is like today.',
-  },
-  {
-    id: 'around',
-    label: 'Getting around',
-    scene: 'You are 赵师傅 (Zhào shīfu), a friendly taxi driver. The learner has just got in and you talk about where they are going and how to get there.',
-    words: '去, 哪儿, 这儿, 那儿, 远, 近, 左, 右, 前面, 到了, 地铁, 公交车, 出租车, 多长时间, 分钟, 停',
-    opening: 'Start by greeting them and asking where they want to go.',
-  },
-]
+/** The topics a learner can pick, in picker order. Basics is hidden: it's the glue every learner knows. */
+export const topics: Topic[] = allTopics.filter((t) => !t.hidden)
 
 export function topicById(id: string | null): Topic {
   return topics.find((t) => t.id === id) ?? topics[0]
 }
 
-function topicPrompt(topic: Topic): string {
-  return `
-${topic.scene} The learner is a beginner in Mandarin.
+const listWords = (words: string[]) => words.join(', ')
+// A word added from a lookup has no pinyin or gloss we trust in a prompt, so it goes in as hanzi alone.
+const describeWord = (w: PlanWord) => `- ${w.text}${w.pinyin ? ` (${w.pinyin})` : ''}${w.gloss ? `: ${w.gloss}` : ''}`
 
-How to speak:
+function topicPrompt(topic: Topic, plan: SessionPlan | null): string {
+  // Without a plan the topic's core words stand in for what the learner knows. A plan with nothing to lean on
+  // means they don't know this topic yet.
+  const leanOn = plan ? plan.leanOn.map((w) => w.text) : topic.words.filter((w) => w.core).map((w) => w.text)
+  const newWords = plan?.newWords ?? []
+  const review = plan?.review ?? []
+  const stretch = plan?.stretchTopic
+
+  const sections = [
+    `${topic.scene} The learner is a beginner in Mandarin.`,
+    `How to speak:
 - Speak only Mandarin (standard mainland Putonghua), clearly and a little slower than normal, with careful tones.
 - Keep every turn very short: one short sentence, two at most.
-- Use only very simple, common words (HSK 1 to 2). Prefer words like ${topic.words}.
+- ${
+      leanOn.length
+        ? `Build your sentences from words the learner already knows. From this topic they know: ${listWords(leanOn)}. They also know everyday basics such as pronouns, numbers, 是, 有, 不, 吗 and 呢.`
+        : 'The learner knows only the everyday basics, such as pronouns, numbers, 是, 有, 不, 吗 and 呢, and none of this topic\'s words yet.'
+    }
+- Otherwise use only very simple, common words (HSK 1 to 2), and never more than one word they don't know in a turn.
 - Ask one simple question at a time so the learner always knows what to answer.
-- Stay on this topic. If the learner drifts, follow briefly, then bring it gently back.
+- Stay on this topic. If the learner drifts, follow briefly, then bring it gently back.`,
+  ]
 
-When the learner struggles:
-- If they speak English or seem stuck, give them the short Mandarin phrase they need, with at most one brief English hint, then carry on in Mandarin.
+  if (newWords.length) {
+    const example = newWords.find((w) => w.gloss)
+    sections.push(`New words for today:
+${newWords.map(describeWord).join('\n')}
+- Introduce each new word once, clearly, one at a time, spread through the conversation. The first time, use it in a short sentence and add a brief English hint${example?.gloss ? `, for example "${example.text} means ${example.gloss.split(';')[0]}"` : ''}.
+- After that, reuse it in Mandarin only, and ask questions that let the learner try saying it.${
+      stretch
+        ? `\n- These words belong to ${stretch.label.toLowerCase()}. Once the conversation is going, drift gently towards ${stretch.label.toLowerCase()} to use them, then come back.`
+        : ''
+    }`)
+  }
+
+  if (review.length) {
+    sections.push(`Words to bring back (the learner has met these but isn't sure of them yet):
+${review.map(describeWord).join('\n')}
+- Work each one into the conversation naturally, in Mandarin. Give the English only if they seem lost.`)
+  }
+
+  sections.push(`When the learner struggles:
+- If they speak English, they are stuck: give them the short Mandarin for what they wanted to say, ask them to say it after you, then carry on in Mandarin.
+- If they go quiet or don't understand, ask again more simply.
 - Do not correct small mistakes. If a mistake makes the meaning unclear, repeat their sentence back correctly in a natural way and continue.
-- Never give long explanations unless they ask.
+- Never give long explanations unless they ask.`)
 
-${topic.opening}
-`.trim()
+  sections.push(topic.opening)
+  return sections.join('\n\n')
 }
 
 const fluencyPrompt = `
@@ -119,22 +87,28 @@ export interface SessionPrompt {
   kickoff: string
   /** Sent when the learner taps a word and presses Explain. */
   explain(word: string): string
+  /** Sent when the tutor's words drift above the learner's level. */
+  simplify: string
 }
 
-export function sessionPrompt(mode: Mode, topicId: string): SessionPrompt {
+/** The plan is null in fluency mode, or when it couldn't be fetched. */
+export function sessionPrompt(mode: Mode, topicId: string, plan: SessionPlan | null): SessionPrompt {
   if (mode === 'fluency') {
     return {
       system: fluencyPrompt,
       kickoff: '(Your colleague has just joined the call. Say hello and start.)',
       explain: (word) =>
         `(They tapped "${word}" in the transcript and asked what it means. Explain it in one or two short sentences of simple English, then carry on the chat where you left off.)`,
+      simplify: '',
     }
   }
   return {
-    system: topicPrompt(topicById(topicId)),
+    system: topicPrompt(topicById(topicId), plan),
     kickoff: '(The learner has just arrived. Greet them and start.)',
     explain: (word) =>
       `(The learner tapped "${word}" in the transcript and asked what it means. In English, explain it in one or two short sentences with one simple Mandarin example, then carry on the conversation in Mandarin where you left off.)`,
+    simplify:
+      "(The learner didn't know several of the words you just used. Say it again more simply, and from now on keep it simpler: shorter sentences, words they know, one new word at a time. Don't mention this note.)",
   }
 }
 

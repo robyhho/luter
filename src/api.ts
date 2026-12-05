@@ -1,0 +1,71 @@
+import type {
+  ApiError,
+  Language,
+  Me,
+  ProfileUpdate,
+  SessionPlan,
+  SessionSave,
+  SessionSaved,
+  TopicSummary,
+  TranslateResponse,
+} from '../shared/api'
+
+export const NOT_SIGNED_IN = 'Not signed in. Close and reopen the app to sign in again.'
+
+/** The request never reached the server. */
+export class NetworkError extends Error {
+  constructor() {
+    super('Could not reach the server. Check your connection.')
+  }
+}
+
+/** The Access sign-in expired or is missing. */
+export class SignedOutError extends Error {
+  constructor() {
+    super(NOT_SIGNED_IN)
+  }
+}
+
+/** The server answered with an error, or with no JSON. */
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let r: Response
+  try {
+    // manual: an expired Access sign-in answers with a redirect to its login page,
+    // which we turn into a clear message instead of a CORS error.
+    r = await fetch(path, {
+      ...init,
+      redirect: 'manual',
+      headers: init.body ? { 'content-type': 'application/json' } : undefined,
+    })
+  } catch {
+    throw new NetworkError()
+  }
+  if (r.type === 'opaqueredirect' || r.status === 401) throw new SignedOutError()
+  const body = (await r.json().catch(() => null)) as (T & Partial<ApiError>) | null
+  if (!r.ok || body === null) throw new HttpError(body?.error ?? `The server had a problem (${r.status}). Try again.`, r.status)
+  return body
+}
+
+const send = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) })
+
+export const getMe = () => request<Me>('/api/me')
+
+export const putProfile = (update: ProfileUpdate) => request<Me>('/api/profile', send('PUT', update))
+
+export const getTopics = () => request<TopicSummary[]>('/api/topics')
+
+export const getPlan = (topicId: string) => request<SessionPlan>(`/api/plan?topic=${encodeURIComponent(topicId)}`)
+
+export const saveSession = (session: SessionSave) => request<SessionSaved>('/api/sessions', send('POST', session))
+
+export const translate = (text: string, from: Language, to: Language) =>
+  request<TranslateResponse>('/api/translate', send('POST', { text, from, to }))
