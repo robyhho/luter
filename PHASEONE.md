@@ -49,9 +49,9 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 
 ### Transcript
 
-- [ ] Streaming transcript of both sides, styled as a conversation
-- [ ] Pinyin above Chinese characters (`pinyin-pro`, ruby text)
-- [ ] Split text into tappable words (`Intl.Segmenter`)
+- [x] Streaming transcript of both sides, styled as a conversation
+- [x] Pinyin above Chinese characters (`pinyin-pro`, ruby text)
+- [x] Split text into tappable words (`Intl.Segmenter`)
 
 ### Dictionary and Explain
 

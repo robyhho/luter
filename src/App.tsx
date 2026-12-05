@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { LoaderCircle, Mic, Settings2, Square } from 'lucide-react'
 import { config, type Mode } from './config'
 import { prompts } from './prompts'
@@ -14,7 +14,9 @@ import {
 import { Message, MessageAvatar, MessageContent } from '@/components/ui/message'
 import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
 
-type Phase = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
+const LineText = lazy(() => import('./transcript/line-text'))
+
+type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 const firstTimeHint: Record<Mode, string> = {
   topic: 'Your tutor speaks first. Answer in Mandarin, or in English if you get stuck.',
@@ -30,6 +32,7 @@ export function App() {
   const [speaking, setSpeaking] = useState(false)
   const [tap, setTap] = useState<AudioTap | null>(null)
   const [lines, setLines] = useState<Line[]>([])
+  const [selectedWord, setSelectedWord] = useState<{ line: number; index: number } | null>(null)
   const [latencies, setLatencies] = useState<number[]>([])
   const [log, setLog] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -133,7 +136,19 @@ export function App() {
           ) : (
             lines.map((l) => (
               <Message key={l.id} from={l.who === 'you' ? 'user' : 'assistant'} className="py-2">
-                <MessageContent className="text-base leading-relaxed">{l.text}</MessageContent>
+                <MessageContent className="text-base leading-relaxed">
+                  <Suspense fallback={l.text}>
+                    <LineText
+                      text={l.text}
+                      selected={selectedWord?.line === l.id ? selectedWord.index : undefined}
+                      onSelect={(index) =>
+                        setSelectedWord((prev) =>
+                          prev?.line === l.id && prev.index === index ? null : { line: l.id, index },
+                        )
+                      }
+                    />
+                  </Suspense>
+                </MessageContent>
                 {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
               </Message>
             ))
