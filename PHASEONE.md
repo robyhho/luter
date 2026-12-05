@@ -36,7 +36,7 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 - [x] One Worker serving the app as static assets (replaces Pages, see PROJECT.md decision 6)
 - [x] Worker endpoint that mints a short-lived Gemini token (API key stored as a Worker secret)
 - [x] Switch the app from the local API key to Worker tokens
-- [ ] Cloudflare Access in front of the site and Worker, allow list of two emails
+- [ ] Cloudflare Access in front of the site and Worker, allow list of two emails (in front and working for one account; the second email and the one-time PIN login are added when the second user joins)
 
 ### Session management
 
