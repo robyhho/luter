@@ -32,15 +32,28 @@ How to speak:
 Start by asking how their weekend was, then let the conversation go wherever they take it, with work, plans and hobbies as easy topics.
 `.trim()
 
-export const prompts: Record<Mode, { system: string; kickoff: string; label: string }> = {
+export const prompts: Record<
+  Mode,
+  {
+    system: string
+    kickoff: string
+    label: string
+    /** Sent when the learner taps a word and presses Explain. */
+    explain(word: string): string
+  }
+> = {
   topic: {
     label: 'Mandarin: ordering food',
     system: topicPrompt,
     kickoff: '(The learner has just sat down. Greet them and start.)',
+    explain: (word) =>
+      `(The learner tapped "${word}" in the transcript and asked what it means. In English, explain it in one or two short sentences with one simple Mandarin example, then carry on the conversation in Mandarin where you left off.)`,
   },
   fluency: {
     label: 'English: casual chat',
     system: fluencyPrompt,
     kickoff: '(Your colleague has just joined the call. Say hello and start.)',
+    explain: (word) =>
+      `(They tapped "${word}" in the transcript and asked what it means. Explain it in one or two short sentences of simple English, then carry on the chat where you left off.)`,
   },
 }

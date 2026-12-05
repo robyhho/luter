@@ -122,6 +122,15 @@ export class Tutor {
     this.events.status('idle', reason)
   }
 
+  /** Asks the tutor to explain a word from the transcript, then carry on. False if no session is live. */
+  explain(word: string): boolean {
+    if (!this.ready || !this.session || !this.opts) return false
+    this.session.sendRealtimeInput({ text: prompts[this.opts.mode].explain(word) })
+    this.idle.touch()
+    this.events.log(`explain ${word}`)
+    return true
+  }
+
   /** Drops the live session on purpose to try the reconnect path; fresh skips the resume and reseeds. */
   testReconnect(fresh: boolean): void {
     if (!this.ready || this.reconnecting) return

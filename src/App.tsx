@@ -15,6 +15,7 @@ import { Message, MessageAvatar, MessageContent } from '@/components/ui/message'
 import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
 
 const LineText = lazy(() => import('./transcript/line-text'))
+const WordCard = lazy(() => import('./dictionary/word-card'))
 
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -32,7 +33,7 @@ export function App() {
   const [speaking, setSpeaking] = useState(false)
   const [tap, setTap] = useState<AudioTap | null>(null)
   const [lines, setLines] = useState<Line[]>([])
-  const [selectedWord, setSelectedWord] = useState<{ line: number; index: number } | null>(null)
+  const [selectedWord, setSelectedWord] = useState<{ line: number; index: number; word: string } | null>(null)
   const [latencies, setLatencies] = useState<number[]>([])
   const [log, setLog] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -141,9 +142,9 @@ export function App() {
                     <LineText
                       text={l.text}
                       selected={selectedWord?.line === l.id ? selectedWord.index : undefined}
-                      onSelect={(index) =>
+                      onSelect={(index, word) =>
                         setSelectedWord((prev) =>
-                          prev?.line === l.id && prev.index === index ? null : { line: l.id, index },
+                          prev?.line === l.id && prev.index === index ? null : { line: l.id, index, word },
                         )
                       }
                     />
@@ -158,6 +159,19 @@ export function App() {
       </Conversation>
 
       <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+        {selectedWord && (
+          <Suspense fallback={null}>
+            <WordCard
+              word={selectedWord.word}
+              canExplain={status === 'live'}
+              onExplain={() => {
+                tutorRef.current?.explain(selectedWord.word)
+                setSelectedWord(null)
+              }}
+              onClose={() => setSelectedWord(null)}
+            />
+          </Suspense>
+        )}
         <BarVisualizer
           state={visualiserState(phase)}
           mediaStream={tap?.stream}

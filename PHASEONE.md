@@ -55,9 +55,9 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 
 ### Dictionary and Explain
 
-- [ ] Bundle CC-CEDICT, loaded into IndexedDB on first run
-- [ ] Tap a word: popover with pinyin and meaning
-- [ ] Explain button in the popover: sends a text message into the session asking for an explanation in the support language, then continue
+- [x] Bundle CC-CEDICT, loaded into IndexedDB on first run
+- [x] Tap a word: popover with pinyin and meaning
+- [x] Explain button in the popover: sends a text message into the session asking for an explanation in the support language, then continue
 
 ### Prompts and topics
 

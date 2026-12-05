@@ -150,6 +150,18 @@ export function SettingsSheet(props: SettingsSheetProps) {
             {props.log.join('\n') || 'Nothing yet.'}
           </pre>
         </details>
+
+        <p className="text-xs text-muted-foreground">
+          Dictionary:{' '}
+          <a className="underline" href="https://www.mdbg.net/chinese/dictionary?page=cedict" target="_blank" rel="noreferrer">
+            CC-CEDICT
+          </a>
+          , licensed{' '}
+          <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
+            CC BY-SA 4.0
+          </a>
+          . Traditional characters removed.
+        </p>
       </div>
     </dialog>
   )
