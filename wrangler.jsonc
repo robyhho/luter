@@ -15,8 +15,8 @@
   "vars": {
     // From Cloudflare Access once it's switched on for this Worker (README.md).
     // Neither is a secret. While they're empty, /api/token only works on localhost.
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_TEAM_DOMAIN": "https://delicate-poetry-26bf.cloudflareaccess.com",
+    "ACCESS_AUD": "075edf422277694d41d46c6aaaf6753179ba4b860d6ef68848a992ea87028787"
   }
   // GEMINI_API_KEY is a secret: `npx wrangler secret put GEMINI_API_KEY`.
   // Locally, wrangler reads it from .env.local.

@@ -36,10 +36,9 @@ export default {
  * message, or null if the caller is allowed.
  */
 async function checkAccess(request: Request, env: Env, url: URL): Promise<string | null> {
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
-    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
-    return local ? null : 'Access is not configured on this Worker'
-  }
+  // Cloudflare only routes requests for the Worker's own hostnames here, so this is only true in `npm run dev`.
+  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return null
+  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return 'Access is not configured on this Worker'
   const jwt = request.headers.get('cf-access-jwt-assertion')
   if (!jwt) return 'Not signed in'
   const issuer = env.ACCESS_TEAM_DOMAIN.replace(/\/$/, '')
