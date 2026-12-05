@@ -6,6 +6,6 @@ export default defineConfig({
     alias: { '@': decodeURIComponent(new URL('./src', import.meta.url).pathname) },
   },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'shared/**/*.test.ts'],
   },
 })

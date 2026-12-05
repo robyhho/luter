@@ -12,7 +12,13 @@ Personal project: personal GitHub, personal Google account, personal Cloudflare.
    npm install
    cp .env.example .env.local   # paste the key after GEMINI_API_KEY=
    ```
-3. **Run.**
+3. **Set up the local database.** Creates the tables, then loads the topics and words:
+   ```sh
+   npm run db:migrate:local
+   npm run db:seed:local
+   ```
+   Run `db:migrate:local` again after pulling a new migration, and `db:seed:local` after the topics change. Both are safe to repeat.
+4. **Run.**
    ```sh
    npm run dev
    ```
@@ -20,20 +26,26 @@ Personal project: personal GitHub, personal Google account, personal Cloudflare.
 
 `npm run dev` runs the app and the Worker together (Cloudflare Vite plugin). The browser asks the Worker's `/api/token` for a one-use Gemini token, and the Worker reads the key from `.env.local`. The key never reaches the browser or `dist/client`.
 
+The local database lives in `.wrangler/state/v3/d1`, shared by `npm run dev` and the `wrangler d1 ... --local` commands, so data you seed or query with wrangler is what the app sees. Delete that folder to start from empty.
+
+Locally you're signed in as `local@luter.test`. To act as someone else, send an `x-luter-dev-user` header, for example `curl -H 'x-luter-dev-user: b@luter.test' http://localhost:5173/api/me`. Only localhost honours it.
+
 ## Deploy (personal Cloudflare account)
 
-One Worker serves the app and `/api/token`. Cloudflare Access sits in front so only the two of us can open it.
+One Worker serves the app and the `/api` routes, with a D1 database for profiles and vocabulary. Cloudflare Access sits in front so only the two of us can open it, and the Worker takes each person's email from the Access login.
 
 First time:
 
 1. **Log in to Cloudflare** with your personal account: `npx wrangler login`
-2. **Deploy once**: `npm run deploy`. Note the `https://luter.<subdomain>.workers.dev` URL.
-3. **Add the Gemini key as a Worker secret** (run it yourself, it prompts for the key): `npx wrangler secret put GEMINI_API_KEY`
-4. **Turn on Cloudflare Access.** In the dashboard: Workers & Pages → luter → Settings → Domains & Routes → workers.dev → enable Cloudflare Access. If it asks you to set up Zero Trust first, pick a team name and the Free plan.
-5. **Allow the two emails.** Zero Trust → Access → Applications → the luter app → policy: Include → Emails → both addresses. Login method: one-time PIN. Set the session duration to 1 month so the phone app rarely asks you to sign in.
-6. **Give the Worker the Access details.** From the Access app, copy the team domain (`https://<team>.cloudflareaccess.com`) and the Application Audience (AUD) tag into `vars` in `wrangler.jsonc`, then `npm run deploy` again. Until these are set, `/api/token` refuses every request that isn't from localhost.
+2. **Create the database**: `npx wrangler d1 create luter`. Paste the `database_id` it prints into `d1_databases` in `wrangler.jsonc`, in place of the placeholder.
+3. **Create the tables and load the topics**: `npm run db:migrate:remote`, then `npm run db:seed:remote`.
+4. **Deploy once**: `npm run deploy`. Note the `https://luter.<subdomain>.workers.dev` URL.
+5. **Add the Gemini key as a Worker secret** (run it yourself, it prompts for the key): `npx wrangler secret put GEMINI_API_KEY`
+6. **Turn on Cloudflare Access.** In the dashboard: Workers & Pages → luter → Settings → Domains & Routes → workers.dev → enable Cloudflare Access. If it asks you to set up Zero Trust first, pick a team name and the Free plan.
+7. **Allow the two emails.** Zero Trust → Access → Applications → the luter app → policy: Include → Emails → both addresses. Login method: one-time PIN. Set the session duration to 1 month so the phone app rarely asks you to sign in.
+8. **Give the Worker the Access details.** From the Access app, copy the team domain (`https://<team>.cloudflareaccess.com`) and the Application Audience (AUD) tag into `vars` in `wrangler.jsonc`, then `npm run deploy` again. Until these are set, the API refuses every request that isn't from localhost.
 
-After that, `npm run deploy` is all you need.
+After that, `npm run deploy` is all you need. When a change adds a migration, run `npm run db:migrate:remote` before deploying; when the topics change, run `npm run db:seed:remote`.
 
 ## Install on the iPhone
 
@@ -71,8 +83,15 @@ The tutor's face is the mascot, an orange persimmon blob: source art in `design/
 | `src/live/session.ts` | Session handling that doesn't touch the socket: failure messages, the reseed after a failed resume, the idle timeout. Tested with `npm test` |
 | `src/live/token.ts` | Gets a one-use Gemini token from the Worker |
 | `src/device.ts` | Screen wake lock and iOS audio session |
-| `worker/index.ts` | The Worker: `/api/token` (checks Access, mints the token) and serves the app |
-| `wrangler.jsonc` | Worker config, Access vars |
+| `worker/index.ts` | The Worker: routes `/api/*` and serves the app |
+| `worker/access.ts` | Who's calling: verifies the Access login (or the localhost dev user) and finds or creates their `users` row |
+| `worker/profile.ts` | `/api/me`, `/api/profile`, `/api/topics` |
+| `worker/plan.ts` | `/api/plan`: the words a topic session leans on, reviews and introduces |
+| `worker/sessions.ts` | `/api/sessions`: saves a session and updates the learner's vocabulary in one batch |
+| `worker/gemini.ts` | `/api/token` (one-use Live token) and `/api/translate` (translation line) |
+| `shared/vocab.ts` | Word matching, evidence, strength and decay, picking review and new words, known share per turn. Used by the Worker and the app, tested with `npm test` |
+| `migrations/` | D1 schema, applied with `npm run db:migrate:local` or `:remote` |
+| `wrangler.jsonc` | Worker config, Access vars, D1 binding |
 | `src/audio/` | Mic capture (16kHz PCM), playback queue (24kHz PCM) |
 | `public/pcm-capture-worklet.js` | AudioWorklet that resamples the mic to 16kHz |
 

@@ -26,6 +26,7 @@
   },
   "include": [
     "src",
+    "shared",
     "vite.config.ts",
     "vitest.config.ts"
   ]

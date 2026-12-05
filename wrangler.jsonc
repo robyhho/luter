@@ -10,6 +10,16 @@
     "run_worker_first": ["/api/*"]
   },
   "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "luter",
+      // PLACEHOLDER: replace with the id that `npx wrangler d1 create luter` prints (README.md, Deploy).
+      // Local dev and `--local` commands work with this placeholder; deploy and `--remote` need the real id.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
   // Only the main workers.dev URL, which sits behind Access.
   "preview_urls": false,
   "vars": {
