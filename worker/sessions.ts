@@ -1,12 +1,19 @@
-import { MAX_SESSION_TURNS, MAX_TURN_TEXT } from '../shared/api'
+import {
+  MAX_LOOKUP_GLOSS,
+  MAX_LOOKUP_PINYIN,
+  MAX_LOOKUP_WORD,
+  MAX_SESSION_LOOKUPS,
+  MAX_SESSION_TURNS,
+  MAX_TURN_TEXT,
+  MODES,
+} from '../shared/api'
 import { applyEvidence, gatherEvidence, makeLexicon, type WordProgress, type WordState } from '../shared/vocab'
 import type { UserRow } from './access'
-import { HttpError, bad, isRecord, isoDate, json, list, oneOf, optStr, readJson, str } from './http'
+import { HttpError, MAX_TOPIC_ID, bad, isRecord, isoDate, json, list, oneOf, optStr, readJson, str } from './http'
 
-const MAX_LOOKUPS = 300
 const MAX_TARGET_WORDS = 10
-const MAX_LOOKUP_WORD = 16
 // Lookup-added words are shared by every learner, so keep what one browser can write into them short.
+const MAX_STORED_WORD = 16
 const MAX_STORED_PINYIN = 60
 const MAX_STORED_GLOSS = 120
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -30,8 +37,8 @@ interface Lookup {
 function parseSave(body: Record<string, unknown>) {
   const id = str(body.id, 'id', 36)
   if (!UUID.test(id)) bad('id must be a UUID')
-  const mode = oneOf(body.mode, ['topic', 'fluency'] as const, 'mode')
-  const topicId = body.topicId === null || body.topicId === undefined ? null : str(body.topicId, 'topicId', 40)
+  const mode = oneOf(body.mode, MODES, 'mode')
+  const topicId = body.topicId === null || body.topicId === undefined ? null : str(body.topicId, 'topicId', MAX_TOPIC_ID)
   const targetWordIds = list(body.targetWordIds ?? [], 'targetWordIds', MAX_TARGET_WORDS).map((v, i) => {
     if (!Number.isSafeInteger(v) || (v as number) < 1) bad(`targetWordIds[${i}] must be a positive integer`)
     return v as number
@@ -50,14 +57,14 @@ function parseSave(body: Record<string, unknown>) {
       knownShare: knownShare as number | null,
     }
   })
-  const lookups: Lookup[] = list(body.lookups ?? [], 'lookups', MAX_LOOKUPS).map((l, i) => {
+  const lookups: Lookup[] = list(body.lookups ?? [], 'lookups', MAX_SESSION_LOOKUPS).map((l, i) => {
     if (!isRecord(l)) bad(`lookups[${i}] must be an object`)
     return {
-      word: str(l.word, `lookups[${i}].word`, 64),
+      word: str(l.word, `lookups[${i}].word`, MAX_LOOKUP_WORD),
       kind: oneOf(l.kind, ['tap', 'explain'] as const, `lookups[${i}].kind`),
       at: isoDate(l.at, `lookups[${i}].at`),
-      pinyin: optStr(l.pinyin, `lookups[${i}].pinyin`, 100),
-      gloss: optStr(l.gloss, `lookups[${i}].gloss`, 300),
+      pinyin: optStr(l.pinyin, `lookups[${i}].pinyin`, MAX_LOOKUP_PINYIN),
+      gloss: optStr(l.gloss, `lookups[${i}].gloss`, MAX_LOOKUP_GLOSS),
     }
   })
   return { id, mode, topicId, targetWordIds, startedAt, endedAt, turns, lookups }
@@ -76,9 +83,13 @@ interface ProgressRow {
 export async function saveSession(db: D1Database, user: UserRow, request: Request): Promise<Response> {
   const s = parseSave(await readJson(request))
 
-  const existing = await db.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(s.id).first<{ user_id: number }>()
-  if (existing) return duplicate(existing.user_id, user)
-  if (s.topicId && !(await db.prepare('SELECT 1 FROM topics WHERE id = ?').bind(s.topicId).first())) bad('Unknown topicId')
+  const reads = [ownerQuery(db, s.id), db.prepare('SELECT 1 FROM topics WHERE id = ?').bind(s.topicId)]
+  // Fluency mode practises English, so there are no Chinese words to track.
+  if (s.mode === 'topic') reads.push(db.prepare('SELECT id, text FROM words'))
+  const [existing, topic, words] = await db.batch(reads)
+  const owner = existing.results[0] as { user_id: number } | undefined
+  if (owner) return duplicate(owner.user_id, user)
+  if (s.topicId && !topic.results.length) bad('Unknown topicId')
 
   const statements = [
     db
@@ -97,32 +108,37 @@ export async function saveSession(db: D1Database, user: UserRow, request: Reques
       .bind(s.id, JSON.stringify(s.turns)),
   ]
 
-  // Fluency mode practises English, so there are no Chinese words to track.
-  if (s.mode === 'topic') statements.push(...(await vocabularyStatements(db, user, s)))
+  if (words) statements.push(...(await vocabularyStatements(db, user, s, words.results as { id: number; text: string }[])))
 
   try {
     await db.batch(statements)
   } catch (e) {
     // A concurrent retry of the same save got there first; the batch rolled back as a whole.
-    const raced = await db.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(s.id).first<{ user_id: number }>()
+    const raced = await ownerQuery(db, s.id).first<{ user_id: number }>()
     if (raced) return duplicate(raced.user_id, user)
     throw e
   }
   return json({ saved: true })
 }
 
+const ownerQuery = (db: D1Database, sessionId: string) => db.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(sessionId)
+
 function duplicate(ownerId: number, user: UserRow): Response {
   if (ownerId !== user.id) throw new HttpError(409, 'Session id is already in use')
   return json({ saved: false })
 }
 
-async function vocabularyStatements(db: D1Database, user: UserRow, s: ReturnType<typeof parseSave>): Promise<D1PreparedStatement[]> {
-  const { results: words } = await db.prepare('SELECT id, text FROM words').all<{ id: number; text: string }>()
+async function vocabularyStatements(
+  db: D1Database,
+  user: UserRow,
+  s: ReturnType<typeof parseSave>,
+  words: { id: number; text: string }[],
+): Promise<D1PreparedStatement[]> {
   const known = new Set(words.map((w) => w.text))
 
   // A word that isn't in the lexicon can only be added with the pinyin and gloss the browser took from CC-CEDICT.
   const lookups = s.lookups.filter(
-    (l) => ALL_HAN.test(l.word) && [...l.word].length <= MAX_LOOKUP_WORD && (known.has(l.word) || (l.pinyin && l.gloss)),
+    (l) => ALL_HAN.test(l.word) && [...l.word].length <= MAX_STORED_WORD && (known.has(l.word) || (l.pinyin && l.gloss)),
   )
   const added = new Map<string, { text: string; pinyin: string; gloss: string }>()
   const clip = (v: string, max: number) => [...v].slice(0, max).join('')

@@ -5,7 +5,6 @@ import { sessionPrompt, topicById, topics } from './prompts'
 
 const plan: SessionPlan = {
   topic: { id: 'food', label: 'Ordering food' },
-  knownTopicIds: ['food'],
   vocabulary: [],
   leanOn: [
     { id: 1, text: '米饭', pinyin: 'mǐ fàn', gloss: 'rice' },

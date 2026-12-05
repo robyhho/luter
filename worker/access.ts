@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose'
+import type { Language, Mode } from '../shared/api'
 import type { Env } from './env'
 
 const LOCAL_DEV_EMAIL = 'local@luter.test'
@@ -39,9 +40,9 @@ export async function identify(request: Request, env: Env, url: URL): Promise<{ 
 export interface UserRow {
   id: number
   email: string
-  target_language: 'zh' | 'en' | null
-  support_language: 'zh' | 'en' | null
-  mode: 'topic' | 'fluency' | null
+  target_language: Language | null
+  support_language: Language | null
+  mode: Mode | null
   onboarded_at: string | null
 }
 

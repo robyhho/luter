@@ -2,18 +2,18 @@ import type { SessionPlan } from '../../shared/api'
 import { BASICS_TOPIC_ID, topics } from '../../shared/topics'
 import { knownShare, makeLexicon, type Lexicon } from '../../shared/vocab'
 
-// PHASETWO.md aims for about 95% of tutor words known. A single turn below 85% is normal when a new word
+// The aim is about 95% of tutor words known. A single turn below 85% is normal when a new word
 // comes in with its context, so it takes two in a row; below 70% the turn alone is too hard to follow.
 /** Known share below which a tutor turn counts as low. */
-export const DRIFT_LOW_SHARE = 0.85
+const DRIFT_LOW_SHARE = 0.85
 /** Low turns in a row before a nudge. */
-export const DRIFT_LOW_STREAK = 2
+const DRIFT_LOW_STREAK = 2
 /** Known share below which one turn is enough for a nudge. */
-export const DRIFT_VERY_LOW_SHARE = 0.7
+const DRIFT_VERY_LOW_SHARE = 0.7
 /** Turns with fewer Chinese words than this are too short to judge, such as an English explanation. */
-export const DRIFT_MIN_WORDS = 4
+const DRIFT_MIN_WORDS = 4
 /** Tutor turns between nudges, so the tutor has time to adjust before being told again. */
-export const DRIFT_NUDGE_GAP = 3
+const DRIFT_NUDGE_GAP = 3
 
 // Every topic word, known or not, so an unknown word like 饺子 counts once rather than once per character.
 const topicLexiconWords = topics.flatMap((t) => t.words.map((w) => w.text))

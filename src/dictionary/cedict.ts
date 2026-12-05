@@ -49,9 +49,8 @@ export function tidyMeaning(meaning: string): string {
 }
 
 const GLOSS_MEANINGS = 3
-// Measure words and surnames make a poor gloss, and the server caps its length.
+// Measure words and surnames make a poor gloss.
 const NOT_A_GLOSS = /^(CL:|surname )/
-const MAX_GLOSS = 300
 
 /** What the session record keeps of a looked-up word: its first reading, so it can come back in a later session. */
 export function lookedUp(lookups: Lookup[]): LookedUp[] {
@@ -60,7 +59,7 @@ export function lookedUp(lookups: Lookup[]): LookedUp[] {
     if (!entry) return { word: text }
     const meanings = entry.meanings.filter((m) => m && !NOT_A_GLOSS.test(m))
     const gloss = (meanings.length ? meanings : entry.meanings).slice(0, GLOSS_MEANINGS).map(tidyMeaning).join('; ')
-    return { word: text, pinyin: readable(entry.pinyin), gloss: gloss.slice(0, MAX_GLOSS) }
+    return { word: text, pinyin: readable(entry.pinyin), gloss: gloss }
   })
 }
 

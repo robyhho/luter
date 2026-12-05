@@ -1,13 +1,12 @@
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai'
-import type { Language, SessionPlan } from '../../shared/api'
-import { saveSession, translate } from '../api'
-import { config, type Mode } from '../config'
+import type { Language, Mode, SessionPlan } from '../../shared/api'
+import { fetchLiveToken, saveSession, translate } from '../api'
+import { config } from '../config'
 import { sessionPrompt, type SessionPrompt } from '../prompts'
 import { bytesToBase64 } from '../audio/base64'
 import { startMic, type Mic, type MicChunk } from '../audio/mic'
 import { PcmPlayer } from '../audio/player'
 import { keepScreenAwake, setAudioSession } from '../device'
-import { fetchLiveToken } from './token'
 import { IdleWatch, describeFailure, isQuotaRefusal, parseDuration, resumeSeed, type Failure } from './session'
 import { DriftWatch, driftVocabulary, summariseDrift, type DriftSummary } from './drift'
 import { sessionOutbox } from './outbox'
@@ -59,8 +58,8 @@ export interface TutorEvents {
   paused(paused: boolean): void
   /** Topic mode: how well the tutor is staying inside what the learner knows. */
   drift(summary: DriftSummary): void
-  /** A finished conversation reached the server, or is waiting in the outbox. */
-  saved(ok: boolean): void
+  /** A finished conversation reached the server. */
+  saved(): void
 }
 
 /** One conversation's transcript and record, kept apart so a late translation or save can't touch the next one. */
@@ -71,8 +70,6 @@ interface Conversation {
   open: boolean
   translations: TranslationQueue
   drift: DriftWatch | null
-  /** Known share by tutor line id. */
-  shares: Map<number, number | null>
   nudges: number
 }
 
@@ -149,7 +146,7 @@ export class Tutor {
     this.tutorInterrupted = false
     this.heldNudge = null
     const conv: Conversation = {
-      record: newRecord({ id: crypto.randomUUID(), mode: opts.mode, topicId: opts.topic, plan: null, now: new Date() }),
+      record: newRecord({ id: crypto.randomUUID(), mode: opts.mode, topicId: opts.topic, now: new Date() }),
       lines: [],
       open: true,
       translations: new TranslationQueue(
@@ -157,7 +154,6 @@ export class Tutor {
         (id, translation) => this.patchLine(conv, id, { translation }),
       ),
       drift: null,
-      shares: new Map(),
       nudges: 0,
     }
     this.conv = conv
@@ -167,24 +163,29 @@ export class Tutor {
     this.events.transcript([])
     this.events.drift(summariseDrift([], 0))
     this.events.status('connecting')
+    // End can be tapped while any of the steps below is waiting.
+    const ended = () => this.stopping || this.conv !== conv
 
     try {
       // Create the AudioContext before any await, while we're still inside the
       // tap, or iOS keeps it suspended.
-      this.ctx = new AudioContext()
+      const ctx = (this.ctx = new AudioContext())
       const token = fetchLiveToken() // runs while the mic starts
       token.catch(() => {}) // awaited below; stops an unhandled rejection if the mic fails first
       setAudioSession('play-and-record')
       this.releaseWake = keepScreenAwake()
-      await this.ctx.resume()
-      this.player = new PcmPlayer(this.ctx, (playing) => this.onPlayingChange(playing))
-      const tap = this.ctx.createMediaStreamDestination()
+      await ctx.resume()
+      if (ended()) return
+      this.player = new PcmPlayer(ctx, (playing) => this.onPlayingChange(playing))
+      const tap = ctx.createMediaStreamDestination()
       this.player.output.connect(tap)
-      this.events.audio({ context: this.ctx, stream: tap.stream })
-      this.mic = await startMic(this.ctx, (c) => this.onMicChunk(c))
+      this.events.audio({ context: ctx, stream: tap.stream })
+      const mic = await startMic(ctx, (c) => this.onMicChunk(c))
+      if (ended()) return mic.stop()
+      this.mic = mic
       this.updateIdle()
       const plan = opts.mode === 'topic' ? await (opts.plan ?? Promise.resolve(null)) : null
-      if (this.stopping || this.conv !== conv) return // ended while the plan was loading
+      if (ended()) return
       if (opts.mode === 'topic') {
         this.events.log(
           plan
@@ -198,7 +199,7 @@ export class Tutor {
       this.kickoff = this.prompt.kickoff
       await this.connect(token)
     } catch (err) {
-      this.fail({ message: errorMessage(err) })
+      if (!ended()) this.fail({ message: errorMessage(err) })
     }
   }
 
@@ -378,7 +379,7 @@ export class Tutor {
       clearTimeout(timer)
       const ok = await sessionOutbox.send(buildSave(conv.record, conv.lines, endedAt), saveSession)
       this.events.log(ok ? `session saved (${save.turns.length} turns)` : 'session not saved yet, will retry later')
-      this.events.saved(ok)
+      if (ok) this.events.saved()
     })()
     this.saving = saving
     void saving.finally(() => {
@@ -403,7 +404,7 @@ export class Tutor {
 
   /** The tutor started speaking again, so the turn before it is over and new text gets a new line. */
   private beginTutorTurn(): void {
-    if (this.tutorLine !== null) this.finishTutorTurn()
+    this.finishTutorTurn()
     this.tutorLine = null
     this.tutorMeasured = null
     this.tutorInterrupted = false
@@ -427,16 +428,13 @@ export class Tutor {
     const text = line.text.trim()
     if (text === this.tutorMeasured) return
     this.tutorMeasured = text
-    let knownShare: number | null | undefined
-    if (conv.drift) {
-      const check = conv.drift.check(line.text, line.id)
-      knownShare = check.share
-      conv.shares.set(line.id, check.share)
+    const check = conv.drift?.check(line.text, line.id)
+    this.patchLine(conv, line.id, { done: true, translation: undefined, ...(check ? { knownShare: check.share } : {}) })
+    if (check) {
       if (check.nudge) this.heldNudge = { share: check.share }
       this.sendHeldNudge(conv)
-      this.events.drift(summariseDrift([...conv.shares.values()], conv.nudges))
+      this.events.drift(summariseDrift(conv.lines.map((l) => l.knownShare), conv.nudges))
     }
-    this.patchLine(conv, line.id, { done: true, translation: undefined, ...(knownShare !== undefined ? { knownShare } : {}) })
     if (text) conv.translations.add(line.id, text)
   }
 

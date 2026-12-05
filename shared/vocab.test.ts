@@ -308,20 +308,16 @@ describe('pickNewWords', () => {
 describe('knownShare', () => {
   it('is the share of Chinese words inside the vocabulary', () => {
     const vocab = new Set(['我', '要', '米饭'])
-    expect(knownShare('我要米饭和茶。', vocab)).toEqual({ share: 3 / 5, total: 5, unknown: ['和', '茶'] })
+    expect(knownShare('我要米饭和茶。', vocab)).toEqual({ share: 3 / 5, total: 5 })
   })
 
   it('segments with a bigger lexicon when given one', () => {
     const vocab = new Set(['我', '要'])
     const lexicon = makeLexicon(['我', '要', '咖啡'])
-    expect(knownShare('我要咖啡', vocab, lexicon)).toEqual({ share: 2 / 3, total: 3, unknown: ['咖啡'] })
+    expect(knownShare('我要咖啡', vocab, lexicon)).toEqual({ share: 2 / 3, total: 3 })
   })
 
   it('is null when the text has no Chinese', () => {
-    expect(knownShare('Hello!', new Set(['我']))).toEqual({ share: null, total: 0, unknown: [] })
-  })
-
-  it('lists each unknown word once', () => {
-    expect(knownShare('茶茶', new Set<string>()).unknown).toEqual(['茶'])
+    expect(knownShare('Hello!', new Set(['我']))).toEqual({ share: null, total: 0 })
   })
 })

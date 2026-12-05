@@ -1,8 +1,6 @@
 import { Check } from 'lucide-react'
-import type { Language } from '../../shared/api'
+import { LANGUAGES, type Language } from '../../shared/api'
 import { languageName, profileFor } from '@/profile'
-
-const targets: Language[] = ['zh', 'en']
 
 /** The two ways to use the app, as large radio cards. */
 export function PracticeChoice({
@@ -16,7 +14,7 @@ export function PracticeChoice({
 }) {
   return (
     <div role="radiogroup" aria-label="What are you practising?" className="grid gap-3">
-      {targets.map((target) => {
+      {LANGUAGES.map((target) => {
         const support = profileFor(target).supportLanguage
         return (
           <button

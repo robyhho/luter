@@ -1,10 +1,10 @@
 // Request and response bodies of the Worker's /api routes, shared so the browser and the Worker can't drift apart.
 import type { WordState } from './vocab'
 
-export type { WordState }
-
-export type Language = 'zh' | 'en'
-export type Mode = 'topic' | 'fluency'
+export const LANGUAGES = ['zh', 'en'] as const
+export type Language = (typeof LANGUAGES)[number]
+export const MODES = ['topic', 'fluency'] as const
+export type Mode = (typeof MODES)[number]
 
 export interface Profile {
   targetLanguage: Language
@@ -45,7 +45,6 @@ export interface PlanWord {
 /** GET /api/plan?topic=<id> */
 export interface SessionPlan {
   topic: { id: string; label: string }
-  knownTopicIds: string[]
   vocabulary: { text: string; state: WordState }[]
   leanOn: PlanWord[]
   review: PlanWord[]
@@ -58,6 +57,12 @@ export interface SessionPlan {
 export const MAX_SESSION_TURNS = 1000
 /** Most characters in one turn's text or translation. */
 export const MAX_TURN_TEXT = 4000
+/** Most words one session save may record as looked up. */
+export const MAX_SESSION_LOOKUPS = 300
+/** Most characters in a looked-up word, its pinyin and its gloss. */
+export const MAX_LOOKUP_WORD = 64
+export const MAX_LOOKUP_PINYIN = 100
+export const MAX_LOOKUP_GLOSS = 300
 
 /** POST /api/sessions. Idempotent on id. */
 export interface SessionSave {

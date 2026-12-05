@@ -1,9 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
-import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary } from '../shared/api'
-import { config, type Mode } from './config'
+import type { Me, Mode, Profile, ProfileUpdate, SessionPlan, TopicSummary } from '../shared/api'
+import { config } from './config'
 import { getMe, getPlan, getTopics, putProfile, saveSession } from './api'
-import { cachedProfile, defaultTopic, orderTopics, pickerTopics, rememberProfile } from './profile'
+import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
 import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
 import { sessionOutbox } from './live/outbox'
@@ -111,7 +111,7 @@ function MainScreen({
   const [lastTopic, setLastTopic] = useState(() => remembered('luter.topic'))
   const topic = defaultTopic(ordered, lastTopic)
   const topicLabel = ordered.find((t) => t.id === topic)?.label
-  const label = mode === 'topic' ? `Mandarin · ${topicLabel ?? 'Pick a topic'}` : 'English · Casual chat'
+  const label = `${languageName[profile.targetLanguage]} · ${mode === 'topic' ? (topicLabel ?? 'Pick a topic') : 'Casual chat'}`
   const [model, setModel] = useState(config.model)
   const [voice, setVoice] = useState(() => config.defaultVoice[mode])
   const [status, setStatus] = useState<Status>('idle')
@@ -153,13 +153,13 @@ function MainScreen({
       audio: setTap,
       paused: setPaused,
       drift: setDrift,
-      saved: (ok) => ok && refreshPlan(),
+      saved: refreshPlan,
     })
   }
 
   // Fetched ahead of time so pressing Start isn't slowed down by it.
   useEffect(() => {
-    if (mode === 'topic' && topic) planRef.current = { topic, plan: loadPlan(topic) }
+    if (mode === 'topic' && topic) currentPlan(topic)
   }, [mode, topic, planVersion])
 
   // Sessions that couldn't be saved yet, or were cut off when the app closed: retried at launch, back in the
@@ -179,12 +179,15 @@ function MainScreen({
     }
   }, [refreshPlan])
 
-  function loadPlan(id: string): Promise<SessionPlan | null> {
-    return getPlan(id).catch((err) => {
+  function currentPlan(id: string): Promise<SessionPlan | null> {
+    if (planRef.current?.topic === id) return planRef.current.plan
+    const plan = getPlan(id).catch((err) => {
       console.warn('[luter] plan', err)
-      if (planRef.current?.topic === id) planRef.current = null // so the next Start tries again
+      if (planRef.current?.plan === plan) planRef.current = null // so the next Start tries again
       return null
     })
+    planRef.current = { topic: id, plan }
+    return plan
   }
 
   useEffect(() => {
@@ -221,7 +224,7 @@ function MainScreen({
     setLog([])
     let plan: Promise<SessionPlan | null> | undefined
     if (mode === 'topic' && topic) {
-      const current = () => (planRef.current?.topic === topic ? planRef.current.plan : loadPlan(topic))
+      const current = () => currentPlan(topic)
       // A plan fetched before the last session's save finished doesn't know what that session taught.
       const saving = tutorRef.current?.pendingSave
       const fetched = saving ? saving.then(current, current) : current()

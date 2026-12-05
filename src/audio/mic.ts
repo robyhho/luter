@@ -26,7 +26,13 @@ export async function startMic(ctx: AudioContext, onChunk: (c: MicChunk) => void
       }
       throw err
     })
-  await ctx.audioWorklet.addModule('/pcm-capture-worklet.js')
+  try {
+    await ctx.audioWorklet.addModule('/pcm-capture-worklet.js')
+  } catch (err) {
+    // Otherwise the mic stays on, for example when End closed the context while permission was being asked.
+    stream.getTracks().forEach((t) => t.stop())
+    throw err
+  }
   const source = ctx.createMediaStreamSource(stream)
   const node = new AudioWorkletNode(ctx, 'pcm-capture', {
     processorOptions: {

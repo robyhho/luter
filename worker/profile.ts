@@ -1,33 +1,27 @@
-import type { Me, TopicSummary } from '../shared/api'
+import { LANGUAGES, MODES, type Me, type TopicSummary } from '../shared/api'
 import { BASICS_TOPIC_ID } from '../shared/topics'
 import type { UserRow } from './access'
-import { bad, json, list, oneOf, readJson, str } from './http'
+import { MAX_TOPIC_ID, bad, json, list, oneOf, readJson, str } from './http'
 
-const LANGUAGES = ['zh', 'en'] as const
-const MODES = ['topic', 'fluency'] as const
-const MAX_TOPIC_ID = 40
-
-export async function knownTopicIds(db: D1Database, userId: number): Promise<string[]> {
-  const { results } = await db
+const knownTopicsQuery = (db: D1Database, userId: number) =>
+  db
     .prepare(
       `SELECT ut.topic_id AS id FROM user_topics ut JOIN topics t ON t.id = ut.topic_id
        WHERE ut.user_id = ? AND t.hidden = 0 ORDER BY t.position`,
     )
     .bind(userId)
-    .all<{ id: string }>()
-  return results.map((r) => r.id)
-}
 
-async function meBody(db: D1Database, user: UserRow): Promise<Me> {
+function meBody(user: UserRow, knownTopics: { id: string }[]): Me {
   const profile =
     user.onboarded_at && user.target_language && user.support_language && user.mode
       ? { targetLanguage: user.target_language, supportLanguage: user.support_language, mode: user.mode }
       : null
-  return { email: user.email, profile, knownTopicIds: await knownTopicIds(db, user.id) }
+  return { email: user.email, profile, knownTopicIds: knownTopics.map((t) => t.id) }
 }
 
 export async function getMe(db: D1Database, user: UserRow): Promise<Response> {
-  return json(await meBody(db, user))
+  const { results } = await knownTopicsQuery(db, user.id).all<{ id: string }>()
+  return json(meBody(user, results))
 }
 
 export async function putProfile(db: D1Database, user: UserRow, request: Request): Promise<Response> {
@@ -41,7 +35,11 @@ export async function putProfile(db: D1Database, user: UserRow, request: Request
       ? undefined
       : list(body.knownTopicIds, 'knownTopicIds', 50).map((id, i) => str(id, `knownTopicIds[${i}]`, MAX_TOPIC_ID))
 
-  const { results: topicRows } = await db.prepare('SELECT id, hidden FROM topics').all<{ id: string; hidden: number }>()
+  const [topicResult, mineResult] = await db.batch([
+    db.prepare('SELECT id, hidden FROM topics'),
+    db.prepare('SELECT topic_id FROM user_topics WHERE user_id = ?').bind(user.id),
+  ])
+  const topicRows = topicResult.results as { id: string; hidden: number }[]
   const visible = new Set(topicRows.filter((t) => !t.hidden).map((t) => t.id))
   const unknown = given?.filter((id) => !visible.has(id)) ?? []
   if (unknown.length) bad(`Unknown topic: ${unknown.join(', ')}`)
@@ -57,11 +55,7 @@ export async function putProfile(db: D1Database, user: UserRow, request: Request
   ]
 
   if (!user.onboarded_at || given) {
-    const already = new Set(
-      (await db.prepare('SELECT topic_id FROM user_topics WHERE user_id = ?').bind(user.id).all<{ topic_id: string }>()).results.map(
-        (r) => r.topic_id,
-      ),
-    )
+    const already = new Set((mineResult.results as { topic_id: string }[]).map((r) => r.topic_id))
     const wanted = [...new Set([BASICS_TOPIC_ID, ...(given ?? [])])]
     // Only topics new to this learner reset their core words to known, so re-saving the profile never wipes progress.
     const added = wanted.filter((id) => topicRows.some((t) => t.id === id) && !already.has(id))
@@ -86,9 +80,10 @@ export async function putProfile(db: D1Database, user: UserRow, request: Request
     }
   }
 
-  await db.batch(statements)
+  // Read inside the write batch so the answer includes the topics just added.
+  const written = await db.batch([...statements, knownTopicsQuery(db, user.id)])
   const updated = { ...user, target_language: targetLanguage, support_language: supportLanguage, mode, onboarded_at: user.onboarded_at ?? now }
-  return json(await meBody(db, updated))
+  return json(meBody(updated, written[written.length - 1].results as { id: string }[]))
 }
 
 export async function getTopics(db: D1Database, user: UserRow): Promise<Response> {

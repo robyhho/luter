@@ -7,15 +7,15 @@ export const KNOWN_THRESHOLD = 0.8
 /** Strength at or above which an introduced word counts as learning. */
 export const LEARNING_THRESHOLD = 0.4
 /** The learner said the word: strong evidence. */
-export const USED_GAIN = 0.3
+const USED_GAIN = 0.3
 /** The tutor said the word and the learner replied: weak evidence. */
-export const HEARD_GAIN = 0.1
+const HEARD_GAIN = 0.1
 /** A tap or Explain: the learner didn't know it. */
 export const LOOKUP_PENALTY = 0.25
 /** Caps how much one session's repeats can move a word, so a word said ten times in one chat isn't instantly known. */
-export const MAX_COUNTED_PER_SESSION = 3
+const MAX_COUNTED_PER_SESSION = 3
 /** States one session can move a word up, so a word parroted many times in one chat needs a second session to become known. */
-export const MAX_STATE_STEPS_PER_SESSION = 1
+const MAX_STATE_STEPS_PER_SESSION = 1
 /** Days for a known word's strength to halve. Known words should fade over months, not weeks. */
 export const KNOWN_HALF_LIFE_DAYS = 60
 /** Days for an introduced or learning word's strength to halve. */
@@ -25,7 +25,7 @@ export const SOLID_TOPIC_SHARE = 0.8
 export const NEW_WORDS_PER_SESSION = 3
 export const REVIEW_WORDS_PER_SESSION = 3
 /** A known word looked up within this many days still comes back for review. */
-export const RECENT_LOOKUP_DAYS = 14
+const RECENT_LOOKUP_DAYS = 14
 
 const DAY_MS = 86_400_000
 const HAN_RUN = /\p{Script=Han}+/gu
@@ -253,13 +253,8 @@ export function knownShare(
   text: string,
   vocabulary: ReadonlySet<string>,
   lexicon: Lexicon = makeLexicon(vocabulary),
-): { share: number | null; total: number; unknown: string[] } {
+): { share: number | null; total: number } {
   const tokens = segment(text, lexicon)
-  const unknown = new Set<string>()
-  let known = 0
-  for (const t of tokens) {
-    if (vocabulary.has(t.text)) known += 1
-    else unknown.add(t.text)
-  }
-  return { share: tokens.length ? known / tokens.length : null, total: tokens.length, unknown: [...unknown] }
+  const known = tokens.filter((t) => vocabulary.has(t.text)).length
+  return { share: tokens.length ? known / tokens.length : null, total: tokens.length }
 }

@@ -1,3 +1,4 @@
+import { LANGUAGES } from '../shared/api'
 import type { Env } from './env'
 import { bad, json, oneOf, readJson, str } from './http'
 
@@ -11,7 +12,6 @@ const TRANSLATE_URL = `https://generativelanguage.googleapis.com/v1beta/models/$
 const TRANSLATE_TIMEOUT_MS = 15_000
 const MAX_TRANSLATE_TEXT = 3000
 const LANGUAGE_NAMES = { zh: 'Mandarin Chinese (simplified characters)', en: 'English' } as const
-const LANGUAGES = ['zh', 'en'] as const
 
 /** Mints a one-use, short-lived Gemini Live token. The API key never leaves the Worker. */
 export async function mintToken(env: Env): Promise<Response> {

@@ -2,8 +2,7 @@ import type { PlanWord, SessionPlan } from '../shared/api'
 import { BASICS_TOPIC_ID } from '../shared/topics'
 import { effectiveStrength, pickNewWords, pickReviewWords, type TopicWordSet, type WordState } from '../shared/vocab'
 import type { UserRow } from './access'
-import { HttpError, json, str } from './http'
-import { knownTopicIds } from './profile'
+import { HttpError, MAX_TOPIC_ID, json, str } from './http'
 
 /** Keeps the system prompt short enough for the Live model to follow. */
 const MAX_LEAN_ON = 40
@@ -27,14 +26,9 @@ const planWord = (w: PlanWord): PlanWord => ({ id: w.id, text: w.text, pinyin: w
 const userPlanWord = (w: UserWordRow): PlanWord => (w.seeded ? planWord(w) : { id: w.id, text: w.text, pinyin: null, gloss: null })
 
 export async function getPlan(db: D1Database, user: UserRow, url: URL): Promise<Response> {
-  const topicId = str(url.searchParams.get('topic') ?? '', 'topic', 40)
-  const topic = await db
-    .prepare('SELECT id, label FROM topics WHERE id = ? AND hidden = 0')
-    .bind(topicId)
-    .first<{ id: string; label: string }>()
-  if (!topic) throw new HttpError(404, 'Unknown topic')
-
-  const [userWords, basics, topicWords, neighbours] = await db.batch([
+  const topicId = str(url.searchParams.get('topic') ?? '', 'topic', MAX_TOPIC_ID)
+  const [topics, userWords, basics, topicWords, neighbours] = await db.batch([
+    db.prepare('SELECT id, label FROM topics WHERE id = ? AND hidden = 0').bind(topicId),
     db
       .prepare(
         `SELECT w.id, w.text, w.pinyin, w.gloss, uw.state, uw.strength, uw.last_seen_at,
@@ -52,14 +46,16 @@ export async function getPlan(db: D1Database, user: UserRow, url: URL): Promise<
          FROM topic_words tw JOIN words w ON w.id = tw.word_id
          WHERE tw.topic_id = ?1 OR tw.topic_id IN (SELECT neighbour_id FROM topic_neighbours WHERE topic_id = ?1)`,
       )
-      .bind(topic.id),
+      .bind(topicId),
     db
       .prepare(
         `SELECT t.id, t.label FROM topic_neighbours n JOIN topics t ON t.id = n.neighbour_id
          WHERE n.topic_id = ? AND t.hidden = 0 ORDER BY t.position`,
       )
-      .bind(topic.id),
+      .bind(topicId),
   ])
+  const topic = topics.results[0] as { id: string; label: string } | undefined
+  if (!topic) throw new HttpError(404, 'Unknown topic')
   const mine = userWords.results as UserWordRow[]
   const pool = topicWords.results as TopicWordRow[]
   const neighbourTopics = neighbours.results as { id: string; label: string }[]
@@ -98,7 +94,6 @@ export async function getPlan(db: D1Database, user: UserRow, url: URL): Promise<
 
   return json({
     topic,
-    knownTopicIds: await knownTopicIds(db, user.id),
     vocabulary: [...vocabulary].map(([text, state]) => ({ text, state })),
     leanOn,
     review,

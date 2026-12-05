@@ -1,6 +1,5 @@
-import type { PlanWord, SessionPlan } from '../shared/api'
+import type { Mode, PlanWord, SessionPlan } from '../shared/api'
 import { topics as allTopics, type Topic } from '../shared/topics'
-import type { Mode } from './config'
 
 /** The topics a learner can pick, in picker order. Basics is hidden: it's the glue every learner knows. */
 export const topics: Topic[] = allTopics.filter((t) => !t.hidden)
@@ -76,12 +75,6 @@ How to speak:
 Start by asking how their weekend was, then let the conversation go wherever they take it, with work, plans and hobbies as easy topics.
 `.trim()
 
-/** The language pair each mode practises. */
-export const languages: Record<Mode, { learning: string; help: string }> = {
-  topic: { learning: 'Mandarin', help: 'English' },
-  fluency: { learning: 'English', help: 'Mandarin' },
-}
-
 export interface SessionPrompt {
   system: string
   kickoff: string
@@ -110,9 +103,4 @@ export function sessionPrompt(mode: Mode, topicId: string, plan: SessionPlan | n
     simplify:
       "(The learner didn't know several of the words you just used. Say it again more simply, and from now on keep it simpler: shorter sentences, words they know, one new word at a time. Don't mention this note.)",
   }
-}
-
-/** What the session is about, in a few words, for the header and the session report. */
-export function sessionLabel(mode: Mode, topicId: string): string {
-  return mode === 'topic' ? `Mandarin · ${topicById(topicId).label}` : 'English · Casual chat'
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SessionPlan, SessionSave } from '../../shared/api'
+import type { SessionSave } from '../../shared/api'
 import { HttpError, NetworkError, SignedOutError, saveSession } from '../api'
 import { MAX_SEND_ATTEMPTS, Outbox, type KeyValueStore } from './outbox'
 import { addLookups, buildSave, newRecord } from './record'
@@ -193,8 +193,8 @@ describe('saving a conversation', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('posts the record the tutor builds to /api/sessions, and keeps it if the post fails', async () => {
-    const plan = { newWords: [{ id: 41, text: '饿', pinyin: 'è', gloss: 'hungry' }] } as SessionPlan
-    const record = newRecord({ id: '0b7e3f5a-3c1d-4e2f-9a8b-1c2d3e4f5a6b', mode: 'topic', topicId: 'food', plan, now: new Date('2026-12-05T10:00:00Z') })
+    const record = newRecord({ id: '0b7e3f5a-3c1d-4e2f-9a8b-1c2d3e4f5a6b', mode: 'topic', topicId: 'food', now: new Date('2026-12-05T10:00:00Z') })
+    record.targetWordIds = [41]
     addLookups(record, 'tap', [{ word: '筷子', pinyin: 'kuài zi', gloss: 'chopsticks' }], new Date('2026-12-05T10:01:00Z'))
     addLookups(record, 'explain', [{ word: '筷子', pinyin: 'kuài zi', gloss: 'chopsticks' }], new Date('2026-12-05T10:01:05Z'))
     const save = buildSave(

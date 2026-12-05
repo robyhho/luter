@@ -7,6 +7,7 @@ import type {
   SessionSave,
   SessionSaved,
   TopicSummary,
+  TranslateRequest,
   TranslateResponse,
 } from '../shared/api'
 
@@ -68,4 +69,7 @@ export const getPlan = (topicId: string) => request<SessionPlan>(`/api/plan?topi
 export const saveSession = (session: SessionSave) => request<SessionSaved>('/api/sessions', send('POST', session))
 
 export const translate = (text: string, from: Language, to: Language) =>
-  request<TranslateResponse>('/api/translate', send('POST', { text, from, to }))
+  request<TranslateResponse>('/api/translate', send('POST', { text, from, to } satisfies TranslateRequest))
+
+/** A one-use Gemini Live token. The API key never reaches the browser. */
+export const fetchLiveToken = async () => (await request<{ token: string }>('/api/token', { method: 'POST' })).token

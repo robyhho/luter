@@ -76,12 +76,12 @@ The tutor's face is the mascot, an orange persimmon blob: source art in `design/
 | File | What |
 |---|---|
 | `src/config.ts` | Model, voices, audio settings, VAD silence |
-| `src/prompts.ts` | Rough topic (Mandarin) and fluency (English) prompts |
+| `src/prompts.ts` | Topic (Mandarin) prompts built from the session plan, and the fluency (English) prompt |
 | `src/live/tutor.ts` | Live session: connect, stream mic, play audio, transcript, latency |
 | `src/components/ui/` | ElevenLabs UI components and the shadcn primitives they use, installed with the shadcn CLI and editable |
 | `src/components/settings-sheet.tsx` | Bottom sheet: mode, voice, model, reply speed, session report, debug log |
 | `src/live/session.ts` | Session handling that doesn't touch the socket: failure messages, the reseed after a failed resume, the idle timeout. Tested with `npm test` |
-| `src/live/token.ts` | Gets a one-use Gemini token from the Worker |
+| `src/api.ts` | Calls the Worker's `/api/*` routes, including the one-use Gemini token, with typed errors for offline, signed out and refused |
 | `src/device.ts` | Screen wake lock and iOS audio session |
 | `worker/index.ts` | The Worker: routes `/api/*` and serves the app |
 | `worker/access.ts` | Who's calling: verifies the Access login (or the localhost dev user) and finds or creates their `users` row |

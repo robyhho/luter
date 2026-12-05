@@ -14,6 +14,9 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   })
 }
 
+/** Longest topic id any route accepts. */
+export const MAX_TOPIC_ID = 40
+
 export function bad(message: string): never {
   throw new HttpError(400, message)
 }

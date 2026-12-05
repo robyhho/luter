@@ -2,41 +2,14 @@
 // Run from the project folder: node scripts/build-seed.mjs
 import { readFileSync, writeFileSync } from 'node:fs'
 import { topics } from '../shared/topics.ts'
+import { convert } from 'pinyin-pro'
 
 const MAX_MEANINGS = 3
 const MAX_GLOSS_LENGTH = 60
 
-const TONE_MARKS = {
-  a: 'āáǎà',
-  e: 'ēéěè',
-  i: 'īíǐì',
-  o: 'ōóǒò',
-  u: 'ūúǔù',
-  ü: 'ǖǘǚǜ',
-}
-
-function toneMarked(syllable) {
-  const match = syllable.match(/^([^1-5]*)([1-5])$/)
-  if (!match) return syllable
-  const base = match[1].replaceAll('u:', 'ü').replaceAll('U:', 'Ü')
-  const tone = Number(match[2])
-  if (tone === 5) return base
-  const lower = base.toLowerCase()
-  // Tone goes on a or e, else the o of ou, else the last vowel.
-  let at = lower.search(/[ae]/)
-  if (at < 0 && lower.includes('ou')) at = lower.indexOf('ou')
-  if (at < 0) at = Math.max(...[...'iouü'].map((v) => lower.lastIndexOf(v)))
-  if (at < 0) return base
-  const marked = TONE_MARKS[lower[at]][tone - 1]
-  return base.slice(0, at) + (base[at] === base[at].toUpperCase() && base[at] !== lower[at] ? marked.toUpperCase() : marked) + base.slice(at + 1)
-}
-
 // Erhua 'r' attaches to the syllable before it, and proper-noun capitals have no use on a tap card.
 const toPinyin = (numbered) =>
-  numbered
-    .split(' ')
-    .map(toneMarked)
-    .join(' ')
+  convert(numbered.replaceAll('5', ''), { format: 'numToSymbol' })
     .replace(/ r$/, 'r')
     .toLowerCase()
 

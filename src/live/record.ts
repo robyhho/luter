@@ -1,4 +1,13 @@
-import { MAX_SESSION_TURNS, MAX_TURN_TEXT, type Mode, type SessionPlan, type SessionSave } from '../../shared/api'
+import {
+  MAX_LOOKUP_GLOSS,
+  MAX_LOOKUP_PINYIN,
+  MAX_LOOKUP_WORD,
+  MAX_SESSION_LOOKUPS,
+  MAX_SESSION_TURNS,
+  MAX_TURN_TEXT,
+  type Mode,
+  type SessionSave,
+} from '../../shared/api'
 import type { Line } from './tutor'
 
 /** What's known about a conversation apart from its transcript, from the moment it starts. */
@@ -18,12 +27,13 @@ export interface LookedUp {
   gloss?: string
 }
 
-export function newRecord(o: { id: string; mode: Mode; topicId: string; plan: SessionPlan | null; now: Date }): SessionRecord {
+/** Target words are added once the plan arrives, after the conversation has started. */
+export function newRecord(o: { id: string; mode: Mode; topicId: string; now: Date }): SessionRecord {
   return {
     id: o.id,
     mode: o.mode,
-    topicId: o.mode === 'topic' ? o.topicId : null,
-    targetWordIds: o.plan?.newWords.map((w) => w.id) ?? [],
+    topicId: o.mode === 'topic' && o.topicId ? o.topicId : null,
+    targetWordIds: [],
     startedAt: o.now.toISOString(),
     lookups: [],
   }
@@ -40,7 +50,7 @@ export function addLookups(record: SessionRecord, kind: 'tap' | 'explain', words
   }
 }
 
-/** Within the server's caps, keeping the latest turns, so a long session is trimmed rather than refused. */
+/** Within the server's caps, keeping the latest turns and lookups, so a long session is trimmed rather than refused. */
 export function buildSave(record: SessionRecord, lines: Line[], endedAt: Date): SessionSave {
   return {
     ...record,
@@ -54,7 +64,13 @@ export function buildSave(record: SessionRecord, lines: Line[], endedAt: Date): 
         ...(typeof l.translation === 'string' ? { translation: l.translation.slice(0, MAX_TURN_TEXT) } : {}),
         ...(typeof l.knownShare === 'number' ? { knownShare: l.knownShare } : {}),
       })),
-    lookups: [...record.lookups],
+    lookups: record.lookups
+      .filter((l) => l.word.length <= MAX_LOOKUP_WORD)
+      .slice(-MAX_SESSION_LOOKUPS)
+      .map(({ pinyin, gloss, ...l }) =>
+        // The server only adds a new word with both; cut pinyin would be wrong, a cut gloss is still useful.
+        pinyin && gloss && pinyin.length <= MAX_LOOKUP_PINYIN ? { ...l, pinyin, gloss: gloss.slice(0, MAX_LOOKUP_GLOSS) } : l,
+      ),
   }
 }
 

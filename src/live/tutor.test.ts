@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveServerMessage } from '@google/genai'
 import type { SessionPlan, SessionSave } from '../../shared/api'
 import { saveSession, translate } from '../api'
+import { startMic } from '../audio/mic'
 import { sessionPrompt } from '../prompts'
 import { sessionOutbox } from './outbox'
 import { Tutor, type Line, type TutorEvents } from './tutor'
@@ -26,7 +27,7 @@ vi.mock('@google/genai', () => ({
     }
   },
 }))
-vi.mock('../audio/mic', () => ({ startMic: async () => ({ stop() {} }) }))
+vi.mock('../audio/mic', () => ({ startMic: vi.fn(async () => ({ stop() {} })) }))
 vi.mock('../audio/player', () => ({
   PcmPlayer: class {
     output = { connect() {} }
@@ -38,9 +39,9 @@ vi.mock('../audio/player', () => ({
   },
 }))
 vi.mock('../device', () => ({ keepScreenAwake: () => () => {}, setAudioSession() {} }))
-vi.mock('./token', () => ({ fetchLiveToken: async () => 'token' }))
 vi.mock('../api', async (actual) => ({
   ...(await actual<typeof import('../api')>()),
+  fetchLiveToken: async () => 'token',
   saveSession: vi.fn(async () => ({ saved: true })),
   translate: vi.fn(async (text: string) => ({ translation: `EN ${text}` })),
 }))
@@ -48,7 +49,6 @@ vi.mock('../api', async (actual) => ({
 // 我 你 吃 什么 米饭 茶 要 喝 好 吗 are known; 饺子 包子 面条 are topic words the learner doesn't know.
 const plan: SessionPlan = {
   topic: { id: 'food', label: 'Ordering food' },
-  knownTopicIds: ['food'],
   vocabulary: ['我', '你', '吃', '什么', '米饭', '茶', '要', '喝', '好', '吗'].map((text) => ({ text, state: 'known' as const })),
   leanOn: [],
   review: [],
@@ -226,6 +226,24 @@ describe('Tutor simplify nudge', () => {
   })
 })
 
+describe('Tutor stopped while starting', () => {
+  it('closes a mic that opens after End was tapped, and never connects', async () => {
+    let openMic!: () => void
+    const mic = { stop: vi.fn() }
+    vi.mocked(startMic).mockImplementationOnce(() => new Promise((resolve) => (openMic = () => resolve(mic))))
+    const statuses: string[] = []
+    const tutor = new Tutor({ ...events, status: (s) => statuses.push(s) })
+    const started = tutor.start({ mode: 'fluency', topic: '', model: 'm', voice: 'v', target: 'en', support: 'zh' })
+    await vi.advanceTimersByTimeAsync(0)
+    tutor.stop()
+    openMic()
+    await started
+    expect(mic.stop).toHaveBeenCalled()
+    expect(sessions).toHaveLength(0)
+    expect(statuses.at(-1)).toBe('idle')
+  })
+})
+
 describe('Tutor saving', () => {
   it('keeps a partial record when the app goes to the background, and only sends the final one', async () => {
     const tutor = await live()
@@ -265,6 +283,17 @@ describe('Tutor saving', () => {
     sessionOutbox.release(sessionOutbox.entries()[0].save.id) // what a fresh page sees
     await sessionOutbox.flush(saveSession)
     expect((vi.mocked(saveSession).mock.calls[0][0] as SessionSave).turns).toHaveLength(1)
+  })
+
+  it("saves the plan's new words as the session's target words", async () => {
+    const tutor = new Tutor(events)
+    const newWords = [{ id: 41, text: '饿', pinyin: 'è', gloss: 'hungry' }]
+    await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve({ ...plan, newWords }) })
+    current().onmessage({ setupComplete: {} } as LiveServerMessage)
+    learnerSays('你好')
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(vi.mocked(saveSession).mock.calls[0][0].targetWordIds).toEqual([41])
   })
 
   it('exposes the save in flight until it finishes', async () => {

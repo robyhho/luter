@@ -1,7 +1,6 @@
 // Everything you might want to swap while testing lives here.
 // Live models are renamed and retired often, so never hard-code a model name elsewhere.
 
-export type { Mode } from '../shared/api'
 import type { Mode } from '../shared/api'
 
 export const config = {

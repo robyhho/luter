@@ -94,7 +94,6 @@ describe('driftVocabulary', () => {
   it('takes the learning and known words, plus the review and new words', () => {
     const plan: SessionPlan = {
       topic: { id: 'food', label: 'Ordering food' },
-      knownTopicIds: ['food'],
       vocabulary: [
         { text: '米饭', state: 'known' },
         { text: '茶', state: 'learning' },
