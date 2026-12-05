@@ -61,9 +61,9 @@ Turn the phase 0 spike into a real app: both users hold a 10 minute spoken conve
 
 ### Prompts and topics
 
-- [ ] Tidy the phase 0 prompts into a topic mode prompt and a fluency mode prompt
-- [ ] Topic picker with a starter list (food, classes, family, plus a few more)
-- [ ] Language pair toggle
+- [x] Tidy the phase 0 prompts into a topic mode prompt and a fluency mode prompt
+- [x] Topic picker with a starter list (food, classes, family, plus a few more)
+- [x] Language pair toggle
 
 ### PWA
 

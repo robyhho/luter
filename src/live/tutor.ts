@@ -1,6 +1,6 @@
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai'
 import { config, type Mode } from '../config'
-import { prompts } from '../prompts'
+import { sessionPrompt, type SessionPrompt } from '../prompts'
 import { bytesToBase64 } from '../audio/base64'
 import { startMic, type Mic, type MicChunk } from '../audio/mic'
 import { PcmPlayer } from '../audio/player'
@@ -24,6 +24,7 @@ export interface AudioTap {
 
 export interface StartOptions {
   mode: Mode
+  topic: string
   model: string
   voice: string
 }
@@ -54,6 +55,7 @@ export class Tutor {
   private session?: Session
   private releaseWake?: () => void
   private opts?: StartOptions
+  private prompt?: SessionPrompt
   private stopping = false
   private ready = false // true once the current session has sent setupComplete
   private everLive = false
@@ -83,11 +85,12 @@ export class Tutor {
 
   async start(opts: StartOptions): Promise<void> {
     this.opts = opts
+    this.prompt = sessionPrompt(opts.mode, opts.topic)
     this.stopping = false
     this.everLive = false
     this.handle = undefined
     this.reconnectsSinceTurn = 0
-    this.kickoff = prompts[opts.mode].kickoff
+    this.kickoff = this.prompt.kickoff
     this.kickedOff = false
     this.lines = []
     this.events.transcript([])
@@ -124,8 +127,8 @@ export class Tutor {
 
   /** Asks the tutor to explain a word from the transcript, then carry on. False if no session is live. */
   explain(word: string): boolean {
-    if (!this.ready || !this.session || !this.opts) return false
-    this.session.sendRealtimeInput({ text: prompts[this.opts.mode].explain(word) })
+    if (!this.ready || !this.session || !this.prompt) return false
+    this.session.sendRealtimeInput({ text: this.prompt.explain(word) })
     this.idle.touch()
     this.events.log(`explain ${word}`)
     return true
@@ -142,7 +145,6 @@ export class Tutor {
     const opts = this.opts!
     const attempt = ++this.attempt
     this.ready = false
-    const prompt = prompts[opts.mode]
     const ai = new GoogleGenAI({ apiKey: await token, httpOptions: { apiVersion: config.apiVersion } })
     if (attempt !== this.attempt) return
     this.events.log(`connecting to ${opts.model} with voice ${opts.voice}${handle ? ', resuming' : ''}`)
@@ -150,7 +152,7 @@ export class Tutor {
       model: opts.model,
       config: {
         responseModalities: [Modality.AUDIO],
-        systemInstruction: prompt.system,
+        systemInstruction: this.prompt!.system,
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: opts.voice } } },
         inputAudioTranscription: { languageCodes: config.transcriptionLanguages[opts.mode] },
         outputAudioTranscription: {},

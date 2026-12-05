@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { config, type Mode } from '@/config'
-import { prompts } from '@/prompts'
+import { languages } from '@/prompts'
 import { Button } from '@/components/ui/button'
 
 export interface LatencyStats {
@@ -70,15 +70,33 @@ export function SettingsSheet(props: SettingsSheetProps) {
           {running && (
             <p className="text-sm text-muted-foreground">End the conversation to change these.</p>
           )}
-          <Field label="Practise">
-            <Select value={props.mode} disabled={running} onChange={(v) => props.onModeChange(v as Mode)}>
-              {(Object.keys(prompts) as Mode[]).map((m) => (
-                <option key={m} value={m}>
-                  {prompts[m].label}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <span id="learning-label" className="text-base">
+                Learning
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="learning-label"
+                className="grid w-3/5 grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+              >
+                {(Object.keys(languages) as Mode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={props.mode === m}
+                    disabled={running}
+                    onClick={() => props.onModeChange(m)}
+                    className="h-9 rounded-md text-base transition-colors disabled:opacity-50 aria-checked:bg-background aria-checked:font-medium aria-checked:shadow-sm"
+                  >
+                    {languages[m].learning}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-right text-sm text-muted-foreground">Help comes in {languages[props.mode].help}.</p>
+          </div>
           <Field label="Voice">
             <Select value={props.voice} disabled={running} onChange={props.onVoiceChange}>
               {config.voices.map((v) => (

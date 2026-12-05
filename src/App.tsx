@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { LoaderCircle, Mic, Settings2, Square } from 'lucide-react'
 import { config, type Mode } from './config'
-import { prompts } from './prompts'
+import { sessionLabel, topics } from './prompts'
 import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
 import { Button } from '@/components/ui/button'
 import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer'
@@ -20,14 +20,15 @@ const WordCard = lazy(() => import('./dictionary/word-card'))
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 const firstTimeHint: Record<Mode, string> = {
-  topic: 'Your tutor speaks first. Answer in Mandarin, or in English if you get stuck.',
+  topic: 'Pick a topic below. Your tutor speaks first: answer in Mandarin, or in English if you get stuck.',
   fluency: 'Your tutor says hello first. Chat the way you would with a friend.',
 }
 
 export function App() {
-  const [mode, setMode] = useState<Mode>('topic')
+  const [mode, setMode] = useState<Mode>(() => (remembered('luter.mode') === 'fluency' ? 'fluency' : 'topic'))
+  const [topic, setTopic] = useState(() => remembered('luter.topic') ?? topics[0].id)
   const [model, setModel] = useState(config.model)
-  const [voice, setVoice] = useState(config.defaultVoice.topic)
+  const [voice, setVoice] = useState(() => config.defaultVoice[mode])
   const [status, setStatus] = useState<Status>('idle')
   const [detail, setDetail] = useState('')
   const [speaking, setSpeaking] = useState(false)
@@ -68,6 +69,12 @@ export function App() {
   function changeMode(m: Mode) {
     setMode(m)
     setVoice(config.defaultVoice[m])
+    remember('luter.mode', m)
+  }
+
+  function changeTopic(id: string) {
+    setTopic(id)
+    remember('luter.topic', id)
   }
 
   function toggle() {
@@ -76,14 +83,14 @@ export function App() {
     } else {
       setLatencies([])
       setLog([])
-      void tutorRef.current?.start({ mode, model, voice })
+      void tutorRef.current?.start({ mode, topic, model, voice })
     }
   }
 
   function report() {
     return [
       `Luter phase 0 session, ${new Date().toISOString()}`,
-      `Mode: ${prompts[mode].label}`,
+      `Practising: ${sessionLabel(mode, topic)}`,
       `Model: ${model}`,
       `Voice: ${voice}`,
       `VAD silence: ${config.vadSilenceMs}ms`,
@@ -105,7 +112,7 @@ export function App() {
           onClick={() => setSettingsOpen(true)}
         >
           <h1 className="text-base leading-tight font-semibold">Luter</h1>
-          <p className="truncate text-sm text-muted-foreground">{prompts[mode].label}</p>
+          <p className="truncate text-sm text-muted-foreground">{sessionLabel(mode, topic)}</p>
         </button>
         <Button
           variant="ghost"
@@ -159,6 +166,9 @@ export function App() {
       </Conversation>
 
       <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+        {mode === 'topic' && !running && !selectedWord && (
+          <TopicPicker value={topic} onChange={changeTopic} />
+        )}
         {selectedWord && (
           <Suspense fallback={null}>
             <WordCard
@@ -223,6 +233,42 @@ export function App() {
       />
     </div>
   )
+}
+
+function TopicPicker({ value, onChange }: { value: string; onChange(id: string): void }) {
+  return (
+    <div role="radiogroup" aria-label="Topic" className="flex max-w-sm flex-wrap justify-center gap-2 pb-1">
+      {topics.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="radio"
+          aria-checked={t.id === value}
+          onClick={() => onChange(t.id)}
+          className="h-10 rounded-full border px-3.5 text-sm transition-colors aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// Storage can be blocked (private mode) or cleared; the app still works with the defaults.
+function remembered(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function remember(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Not remembered next time, which is fine.
+  }
 }
 
 function visualiserState(phase: Phase): AgentState | undefined {
