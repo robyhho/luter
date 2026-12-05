@@ -1,33 +1,35 @@
 // One Worker serves the built app (static assets) and the /api routes.
 // Deploy with `npm run deploy`. Setup steps are in README.md.
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "luter",
-  "main": "worker/index.ts",
-  "compatibility_date": "2026-11-01",
-  "assets": {
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
-  },
-  "observability": { "enabled": true },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "luter",
-      // PLACEHOLDER: replace with the id that `npx wrangler d1 create luter` prints (README.md, Deploy).
-      // Local dev and `--local` commands work with this placeholder; deploy and `--remote` need the real id.
-      "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
-  ],
-  // Only the main workers.dev URL, which sits behind Access.
-  "preview_urls": false,
-  "vars": {
-    // From Cloudflare Access once it's switched on for this Worker (README.md).
-    // Neither is a secret. While they're empty, /api/token only works on localhost.
-    "ACCESS_TEAM_DOMAIN": "https://delicate-poetry-26bf.cloudflareaccess.com",
-    "ACCESS_AUD": "075edf422277694d41d46c6aaaf6753179ba4b860d6ef68848a992ea87028787"
-  }
-  // GEMINI_API_KEY is a secret: `npx wrangler secret put GEMINI_API_KEY`.
-  // Locally, wrangler reads it from .env.local.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "luter",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-11-01",
+	"assets": {
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"observability": {
+		"enabled": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "luter",
+			"database_id": "5fd27845-6be2-4224-92ec-a202dc440fd1",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Only the main workers.dev URL, which sits behind Access.
+	"preview_urls": false,
+	"vars": {
+		// From Cloudflare Access once it's switched on for this Worker (README.md).
+		// Neither is a secret. While they're empty, /api/token only works on localhost.
+		"ACCESS_TEAM_DOMAIN": "https://delicate-poetry-26bf.cloudflareaccess.com",
+		"ACCESS_AUD": "075edf422277694d41d46c6aaaf6753179ba4b860d6ef68848a992ea87028787"
+	}
+	// GEMINI_API_KEY is a secret: `npx wrangler secret put GEMINI_API_KEY`.
+	// Locally, wrangler reads it from .env.local.
 }
