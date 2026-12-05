@@ -23,40 +23,40 @@ The app knows what the Mandarin learner knows, keeps conversations inside it, an
 
 ### Data
 
-- [ ] D1 schema: `users`, `topics`, `words`, `user_topics`, `user_words`, `sessions`, `turns`
-- [ ] Worker API for profile, topics, vocabulary and session save
-- [ ] Identify the user from the Cloudflare Access login
+- [x] D1 schema: `users`, `topics`, `words`, `user_topics`, `user_words`, `sessions`, `turns`
+- [x] Worker API for profile, topics, vocabulary and session save
+- [x] Identify the user from the Cloudflare Access login
 
 ### Profiles
 
-- [ ] Profile settings: target language, support language, mode
-- [ ] Replace the phase 1 language toggle with the profile
+- [x] Profile settings: target language, support language, mode
+- [x] Replace the phase 1 language toggle with the profile
 
 ### Topics and seeding
 
-- [ ] Topic list with a core word set per topic (start with about 10 topics, 20 to 40 words each, HSK 1 to 2 weighted)
-- [ ] Map of neighbouring topics (food to shopping, family to describing people)
-- [ ] Onboarding: pick the topics you can already handle, their core words start as known
+- [x] Topic list with a core word set per topic (start with about 10 topics, 20 to 40 words each, HSK 1 to 2 weighted)
+- [x] Map of neighbouring topics (food to shopping, family to describing people)
+- [x] Onboarding: pick the topics you can already handle, their core words start as known
 
 ### Tracking
 
-- [ ] Save every turn's transcript at session end
-- [ ] Split transcripts into words and match against the lexicon
-- [ ] Update word state and strength from evidence: used correctly (strong), heard and replied (weak), Explain or dictionary tap (negative)
-- [ ] Strength decays with time since last seen
+- [x] Save every turn's transcript at session end
+- [x] Split transcripts into words and match against the lexicon
+- [x] Update word state and strength from evidence: used correctly (strong), heard and replied (weak), Explain or dictionary tap (negative)
+- [x] Strength decays with time since last seen
 
 ### Steering
 
-- [ ] Build the session prompt from: chosen topic, known topics, weak words to revisit, 2 or 3 new target words
-- [ ] Pick new words from inside a known topic first, then from a neighbouring topic once a topic is solid
-- [ ] Background check after each tutor turn: share of words outside the learner's vocabulary
-- [ ] If the tutor drifts too hard, send a "simplify" text message into the session
-- [ ] "I'm stuck" fallback: say it in English, the tutor gives the Mandarin to repeat
+- [x] Build the session prompt from: chosen topic, known topics, weak words to revisit, 2 or 3 new target words
+- [x] Pick new words from inside a known topic first, then from a neighbouring topic once a topic is solid
+- [x] Background check after each tutor turn: share of words outside the learner's vocabulary
+- [x] If the tutor drifts too hard, send a "simplify" text message into the session
+- [x] "I'm stuck" fallback: say it in English, the tutor gives the Mandarin to repeat
 
 ### Translation line
 
-- [ ] Background text model translates each tutor turn into the support language
-- [ ] Hidden by default, tap to reveal per line
+- [x] Background text model translates each tutor turn into the support language
+- [x] Hidden by default, tap to reveal per line
 
 ## Things to measure
 

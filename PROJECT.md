@@ -2,7 +2,7 @@
 
 Luter (short for "lang tutor") is a voice conversation language app. This file is the single source of truth for what we are building and why. Phases live in [PLAN.md](PLAN.md).
 
-Last updated: 2026-11-22
+Last updated: 2026-12-05
 
 ## What it is
 
@@ -43,6 +43,11 @@ Two users, each with their own profile.
 | 18 | UX follows Julie Zhuo's product design practice: start from the people problem and how we'll know it's solved, one clear primary action with everything else behind progressive disclosure, the system's state legible at every moment, designed for the first-time and the thousandth-time user, and care over the details | Keeps a voice app usable with one hand and no instructions. Added 2026-11-30 |
 | 19 | The whole of CC-CEDICT, simplified only, ships as `public/cedict.txt` (built by `scripts/build-cedict.mjs`). The app downloads it in the background when the first Chinese line appears and keeps it in IndexedDB | Every word the tutor says can be looked up offline. About 3.5 MB once, never in the first load. Trimming to common words would miss names and rarer words, which are exactly the ones you tap. Added 2026-12-05 |
 | 20 | A tapped word opens a card docked above the main button, not a popover over the word | Stays in thumb reach on an iPhone and never covers the transcript line you're reading. Added 2026-12-05 |
+| 21 | Topics and words live in `shared/topics.ts`. `scripts/build-seed.mjs` turns them into `seed/topics.sql`, taking pinyin and glosses from CC-CEDICT, and the seed is re-runnable upserts applied with `wrangler d1 execute`. The schema is in `migrations/` | One source of truth for the content that both the prompts and the database use, and word ids stay stable when the content changes. Added 2026-12-05 |
+| 22 | The vocabulary drift check runs in the browser after each tutor turn, matching the turn against the session plan's vocabulary with the shared lexicon matcher (`shared/vocab.ts`). No model call | Instant, free and never on the audio path. A model adds nothing to "is this word in the list". Added 2026-12-05 |
+| 23 | Translations come from `gemini-flash-lite-latest` through the Worker's `/api/translate` | The cheapest text model, and the alias survives model renames. The key stays in the Worker. Added 2026-12-05 |
+| 24 | Sessions are saved once, by a browser-made id, through a localStorage outbox that retries until the server answers. A final save always replaces a partial one written when the app went to the background | iOS can kill a home screen app in the background with no warning, and a phone can be offline when a session ends. Added 2026-12-05 |
+| 25 | One session moves a word up at most one state, so "known" needs evidence from at least two sessions. Words added from a lookup never carry user-typed pinyin or glosses into a prompt | Parroting a new word three times isn't knowing it. The two users share one word table. Added 2026-12-05 |
 
 ## Stack
 
@@ -51,7 +56,7 @@ Two users, each with their own profile.
 | Frontend | Vite, React, TypeScript, PWA manifest |
 | UI | Tailwind CSS v4 and ElevenLabs UI components (reference: ui.elevenlabs.io), installed with the shadcn CLI |
 | Voice | Gemini Live API over WebSocket (`@google/genai`), model name held in config |
-| Background text | Gemini Flash (translations, feedback cards, vocabulary checks) |
+| Background text | Gemini Flash Lite (translations, later feedback cards) |
 | Auth to Gemini | Short-lived tokens minted by the Worker, API key never in the browser |
 | Backend | One Cloudflare Worker with static assets, built and run locally with the Cloudflare Vite plugin |
 | Database | Cloudflare D1 |
