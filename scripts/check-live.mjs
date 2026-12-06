@@ -166,7 +166,11 @@ async function turnTaking() {
       hold.send({ activityEnd: {} })
       const bracketed = await hold.waitFor(audio, 8000)
       line('  text between activityStart and activityEnd', bracketed ? 'answered' : 'no answer')
-      if (bracketed) {
+      if (bracketed) await hold.waitFor(turnDone, 15000)
+
+      hold.send({ text: 'Count slowly from one to thirty, one number per sentence.' })
+      const long = await hold.waitFor(audio, 8000)
+      if (long) {
         hold.send({ activityStart: {} })
         const cut = await hold.waitFor((m) => m.serverContent?.interrupted, 5000)
         line('  activityStart mid-answer interrupts it', cut ? 'yes, interrupted' : 'no interrupted (the answer may have finished first)')

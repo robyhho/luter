@@ -874,14 +874,11 @@ export class Tutor {
   }
 
   /**
-   * With automatic activity detection off, a turn ends only at an activity end, so text sent outside one might never
-   * be answered. While the button is down the text is already inside one.
+   * Sent plainly in both modes: with automatic activity detection off, gemini-3.8-live answers text on its own but
+   * not text wrapped in activity signals.
    */
   private sendText(text: string): void {
-    const bracket = this.hold && !this.talking
-    if (bracket) this.session?.sendRealtimeInput({ activityStart: {} })
     this.session?.sendRealtimeInput({ text })
-    if (bracket) this.session?.sendRealtimeInput({ activityEnd: {} })
   }
 
   private onMessage(m: LiveServerMessage): void {

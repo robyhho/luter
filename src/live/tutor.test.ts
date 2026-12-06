@@ -534,9 +534,9 @@ describe('Tutor turn-taking, hold to talk', () => {
     expect(current().config.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } })
   })
 
-  it('wraps the kickoff in activity signals so the tutor answers it', async () => {
+  it('sends the kickoff as plain text, which the model answers without activity signals', async () => {
     await live('hold')
-    expect(sent()).toEqual(['activityStart', 'text', 'activityEnd'])
+    expect(sent()).toEqual(['text'])
   })
 
   it('sends the mic only while the button is down, between activity start and end', async () => {

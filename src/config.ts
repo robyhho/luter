@@ -52,8 +52,9 @@ export const config = {
   // the Gemini API's default is high) and disabled. With it disabled the client sends realtime input
   // activityStart and activityEnd, and the default activityHandling, START_OF_ACTIVITY_INTERRUPTS, makes
   // activityStart cut the tutor off. The guide lists both as supported on gemini-3.8-live, 3.1 flash live
-  // and 2.5 flash live; the 3.8 model page lists no exception. Not yet tried against the real model:
-  // `node scripts/check-live.mjs gemini-3.8-live turns` does.
+  // and 2.5 flash live; the 3.8 model page lists no exception. Tried on the real model 6 Dec 2026 with
+  // `node scripts/check-live.mjs gemini-3.8-live turns`: both setups are accepted, and with detection off text on
+  // its own is answered but text between activityStart and activityEnd is not.
   // Hold to talk keeps sending this long after the button comes up, because people let go as their last word ends.
   holdTailMs: 200,
 
