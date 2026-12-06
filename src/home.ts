@@ -1,7 +1,7 @@
 // What the home screen offers next, in words: a quick review when something is due, otherwise a conversation.
 import type { Mode, ProgressEnglishItem, QuickReview, TopicSummary } from '../shared/api'
 import type { ItemKind } from '../shared/english'
-import { levelLabel, roleLabel, type InterviewChoice, type ScenarioId } from './scenarios'
+import { levelLabel, roleLabel, scenarioById, type InterviewChoice, type ScenarioId } from './scenarios'
 
 export interface HomeInput {
   mode: Mode
@@ -94,6 +94,15 @@ export function homeSteps(input: HomeInput): { primary: Step; secondary: Step | 
   const canReview = review !== null && review.items.length > 0
   if (canReview && review.dueCount > 0) return { primary: reviewStep(review, input.mode, true), secondary: talkStep(input) }
   return { primary: talkStep(input), secondary: canReview ? reviewStep(review, input.mode, false) : null }
+}
+
+const TOPIC_HINT = 'Your tutor speaks first: answer in Mandarin, or in English if you get stuck. Headphones help.'
+const REVIEW_HINT = 'A quick review first, no conversation. Recall each one before you check, then say whether you got it.'
+
+/** The words above the primary action describe what it starts, so a review isn't introduced as a conversation. */
+export function homeHint(step: Step, mode: Mode, scenario: ScenarioId): string {
+  if (step.kind === 'review') return REVIEW_HINT
+  return mode === 'topic' ? TOPIC_HINT : scenarioById(scenario).hint
 }
 
 function list(names: string[]): string {

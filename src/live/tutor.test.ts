@@ -14,11 +14,11 @@ interface FakeSession {
   close: ReturnType<typeof vi.fn>
   onmessage(m: LiveServerMessage): void
   onclose(e: Partial<CloseEvent>): void
-  config: { realtimeInputConfig?: unknown; sessionResumption?: unknown }
+  config: { realtimeInputConfig?: unknown; sessionResumption?: unknown; systemInstruction?: unknown }
 }
 
 const sessions: FakeSession[] = []
-const players: { playing: boolean }[] = []
+const players: { playing: boolean; enqueued: string[]; finish(): void }[] = []
 
 vi.mock('@google/genai', () => ({
   Modality: { AUDIO: 'AUDIO' },
@@ -38,14 +38,24 @@ vi.mock('../audio/player', () => ({
   PcmPlayer: class {
     output = { connect() {} }
     playing = false
-    constructor() {
+    enqueued: string[] = []
+    constructor(
+      _ctx: unknown,
+      private onPlayingChange: (playing: boolean) => void = () => {},
+    ) {
       players.push(this)
     }
-    enqueue() {
+    enqueue(b64: string) {
+      this.enqueued.push(b64)
+      if (!this.playing) this.onPlayingChange(true)
       this.playing = true
       return 0
     }
     clear() {
+      this.finish()
+    }
+    finish() {
+      if (this.playing) this.onPlayingChange(false)
       this.playing = false
     }
   },
@@ -84,6 +94,7 @@ let lines: Line[] = []
 let logs: string[] = []
 let rating = false
 let ended: Parameters<TutorEvents['ended']>[0][] = []
+let replaying: number | null = null
 const events: TutorEvents = {
   status() {},
   transcript: (l) => (lines = l),
@@ -96,6 +107,7 @@ const events: TutorEvents = {
   saved() {},
   rating: (open) => (rating = open),
   ended: (c) => ended.push(c),
+  replaying: (id) => (replaying = id),
 }
 
 beforeEach(() => {
@@ -106,6 +118,7 @@ beforeEach(() => {
   logs = []
   rating = false
   ended = []
+  replaying = null
   store.clear()
   windowListeners.clear()
   documentListeners.clear()
@@ -662,5 +675,147 @@ describe('Tutor losing the network', () => {
     tutor.stop()
     expect(lastStatus()).toEqual(['idle', "No connection. Your conversation is saved and will upload when you're back online."])
     expect(outbox()).toEqual([[2, true]])
+  })
+})
+
+describe('Tutor replay', () => {
+  const player = () => players[players.length - 1]
+
+  async function oneLine(tutor?: Tutor, text = known, chunk = 'AAAA'): Promise<Line> {
+    if (!tutor) await live()
+    send({ modelTurn: { parts: [{ inlineData: { data: chunk, mimeType: 'audio/pcm' } }, { inlineData: { data: 'BBBB', mimeType: 'audio/pcm' } }] } })
+    tutorSays(text)
+    turnComplete()
+    await grace()
+    player().finish()
+    return lines.filter((l) => l.who === 'tutor').at(-1)!
+  }
+
+  it("keeps a finished line's audio and plays it again without sending the mic", async () => {
+    const tutor = await live()
+    const line = await oneLine(tutor)
+    expect(line.audio).toBe(true)
+
+    player().enqueued.length = 0
+    expect(tutor.replay(line.id)).toBe(true)
+    expect(player().enqueued).toEqual(['AAAA', 'BBBB'])
+    expect(replaying).toBe(line.id)
+    micChunk()
+    expect(audioSent()).toBe(0)
+
+    player().finish()
+    expect(replaying).toBeNull()
+    micChunk()
+    expect(audioSent()).toBe(1)
+  })
+
+  it('keeps only the newest lines', async () => {
+    const tutor = await live()
+    const first = await oneLine(tutor)
+    for (let i = 0; i < 20; i++) {
+      learnerSays('好')
+      await oneLine(tutor)
+    }
+    expect(lines.find((l) => l.id === first.id)?.audio).toBe(false)
+    expect(tutor.replay(first.id)).toBe(false)
+    expect(lines.filter((l) => l.audio)).toHaveLength(20)
+  })
+
+  it('keeps no more than two minutes of audio in all', async () => {
+    const tutor = await live()
+    const long = 'A'.repeat(4_000_000) // 3 MB, about a minute at 24kHz 16-bit
+    const first = await oneLine(tutor, known, long)
+    learnerSays('好')
+    const second = await oneLine(tutor, known, long)
+    expect(lines.filter((l) => l.audio).map((l) => l.id)).toEqual([second.id])
+    expect(tutor.replay(first.id)).toBe(false)
+    learnerSays('好')
+    const third = await oneLine(tutor, known, long)
+    expect(lines.filter((l) => l.audio).map((l) => l.id)).toEqual([third.id])
+  })
+
+  it('has no replay for a line cut off by an interruption', async () => {
+    const tutor = await live()
+    audio()
+    tutorSays(known)
+    send({ interrupted: true })
+    turnComplete()
+    await grace()
+    expect(lines[0].audio).toBeUndefined()
+    expect(tutor.replay(lines[0].id)).toBe(false)
+  })
+
+  it("doesn't play while the tutor is speaking, and stops when the tutor starts a new turn", async () => {
+    const tutor = await live()
+    const line = await oneLine(tutor)
+    audio()
+    expect(tutor.replay(line.id)).toBe(false)
+    turnComplete()
+    expect(tutor.replay(line.id)).toBe(false) // still playing
+    player().finish()
+
+    expect(tutor.replay(line.id)).toBe(true)
+    player().enqueued.length = 0
+    audio()
+    expect(replaying).toBeNull()
+    expect(player().enqueued).toEqual(['AAAA'])
+  })
+
+  it('stops for a tap on the main button without counting it as an interruption', async () => {
+    const tutor = await live()
+    const line = await oneLine(tutor)
+    tutor.replay(line.id)
+    tutor.interrupt()
+    expect(player().playing).toBe(false)
+    expect(replaying).toBeNull()
+    expect(logs).not.toContain('you interrupted the tutor (button)')
+  })
+
+  it("in hold to talk, doesn't play while the button is down, and pressing stops it", async () => {
+    const tutor = await live('hold')
+    const line = await oneLine(tutor)
+    tutor.startTalking()
+    expect(tutor.replay(line.id)).toBe(false)
+    tutor.stopTalking()
+    await vi.advanceTimersByTimeAsync(300)
+
+    current().sendRealtimeInput.mockClear()
+    expect(tutor.replay(line.id)).toBe(true)
+    micChunk()
+    expect(sent()).toEqual([])
+    tutor.startTalking()
+    expect(replaying).toBeNull()
+    expect(player().playing).toBe(false)
+    expect(sent()).toEqual(['activityStart'])
+  })
+
+  it('still plays after the conversation ends, on its own audio, until the next one starts', async () => {
+    const tutor = await live()
+    const line = await oneLine(tutor)
+    learnerSays('好')
+    tutor.stop()
+    const before = players.length
+    expect(tutor.replay(line.id)).toBe(true)
+    expect(players).toHaveLength(before + 1)
+    expect(player().enqueued).toEqual(['AAAA', 'BBBB'])
+    player().finish()
+    expect(replaying).toBeNull()
+
+    await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve(plan) })
+    expect(tutor.replay(line.id)).toBe(false)
+  })
+})
+
+describe('Tutor slower speech', () => {
+  it('asks for slower speech in topic mode and says so in the log', async () => {
+    const tutor = new Tutor(events)
+    await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve(plan), slowSpeech: true })
+    expect(logs.find((l) => l.startsWith('connecting'))).toContain('slower speech')
+    expect(current().config.systemInstruction).toContain('speak slower')
+  })
+
+  it('leaves it out of the log when off', async () => {
+    await live()
+    expect(logs.find((l) => l.startsWith('connecting'))).not.toContain('slower')
   })
 })

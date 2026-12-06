@@ -15,7 +15,13 @@ const listWords = (words: string[]) => words.join(', ')
 // A word added from a lookup has no pinyin or gloss we trust in a prompt, so it goes in as hanzi alone.
 const describeWord = (w: PlanWord) => `- ${w.text}${w.pinyin ? ` (${w.pinyin})` : ''}${w.gloss ? `: ${w.gloss}` : ''}`
 
-function topicPrompt(topic: Topic, plan: SessionPlan | null): string {
+// Its own section after "How to speak", so it plainly replaces the "a little slower" there rather than adding to it.
+const slowerSection = `Pace: the learner has asked you to speak slower.
+- Speak noticeably slower than you normally would with a beginner, with a clear pause between phrases and after each question.
+- Say every syllable fully, with its tone, but don't stretch single words out.
+- Change only your pace: say the same things, with the same simple words and the same short turns.`
+
+function topicPrompt(topic: Topic, plan: SessionPlan | null, slow: boolean): string {
   // Without a plan the topic's core words stand in for what the learner knows. A plan with nothing to lean on
   // means they don't know this topic yet.
   const leanOn = plan ? plan.leanOn.map((w) => w.text) : topic.words.filter((w) => w.core).map((w) => w.text)
@@ -37,6 +43,7 @@ function topicPrompt(topic: Topic, plan: SessionPlan | null): string {
 - Ask one simple question at a time so the learner always knows what to answer.
 - Stay on this topic. If the learner drifts, follow briefly, then bring it gently back.`,
   ]
+  if (slow) sections.push(slowerSection)
 
   if (newWords.length) {
     const example = newWords.find((w) => w.gloss)
@@ -202,12 +209,13 @@ export async function fluencyScene(setup: FluencySetup | undefined, items: Resur
   return { ...scene, system: `${scene.system}\n\n${interview ? notes.interview : notes.general}` }
 }
 
-/** The plan is null in fluency mode, or when it couldn't be fetched. The scene is only read in fluency mode. */
+/** The plan is null in fluency mode, or when it couldn't be fetched. The scene is only read in fluency mode, slow only in topic mode. */
 export function sessionPrompt(
   mode: Mode,
   topicId: string,
   plan: SessionPlan | null,
   scene: Scene = scenes['small-talk'],
+  slow = false,
 ): SessionPrompt {
   if (mode === 'fluency') {
     return {
@@ -218,7 +226,7 @@ export function sessionPrompt(
     }
   }
   return {
-    system: topicPrompt(topicById(topicId), plan),
+    system: topicPrompt(topicById(topicId), plan, slow),
     kickoff: '(The learner has just arrived. Greet them and start.)',
     explain: (word) =>
       `(The learner tapped "${word}" in the transcript and asked what it means. In English, explain it in one or two short sentences with one simple Mandarin example, then carry on the conversation in Mandarin where you left off.)`,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EnglishReviewItem, QuickReview, TopicSummary, WordReviewItem } from '../shared/api'
 import { defaultInterview } from './scenarios'
-import { cachedEnglishCounts, englishCounts, englishKnowLine, homeSteps, mandarinKnowLine, rememberEnglishCounts, type HomeInput } from './home'
+import { cachedEnglishCounts, englishCounts, englishKnowLine, homeHint, homeSteps, mandarinKnowLine, rememberEnglishCounts, type HomeInput } from './home'
 
 function word(id: number, direction: WordReviewItem['direction'] = 'hear_meaning', due = true): WordReviewItem {
   return { kind: 'word', id, direction, text: '茶', pinyin: 'chá', gloss: 'tea', state: 'learning', due }
@@ -132,6 +132,21 @@ describe('homeSteps', () => {
 function topic(label: string, known: boolean, knownWords: number, total: number): TopicSummary {
   return { id: label.toLowerCase(), label, known, progress: { known: knownWords, total } }
 }
+
+describe('homeHint', () => {
+  it('describes the review when the review is the primary action, not a conversation', () => {
+    const { primary } = homeSteps({ ...topicBase, review: fiveWords })
+    const hint = homeHint(primary, 'topic', 'small-talk')
+    expect(hint).toMatch(/^A quick review/)
+    expect(hint).not.toMatch(/tutor/i)
+  })
+
+  it('describes the conversation when that comes first', () => {
+    const { primary } = homeSteps(topicBase)
+    expect(homeHint(primary, 'topic', 'small-talk')).toMatch(/^Your tutor speaks first/)
+    expect(homeHint(homeSteps(fluencyBase).primary, 'fluency', 'phone')).toMatch(/broadband/)
+  })
+})
 
 describe('mandarinKnowLine', () => {
   it('names the topics the learner can chat about, and counts them past two', () => {

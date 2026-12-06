@@ -41,6 +41,9 @@ interface SettingsSheetProps {
   onVoiceChange(voice: string): void
   turnTaking: TurnTaking
   onTurnTakingChange(value: TurnTaking): void
+  /** Mandarin only, so absent in English. */
+  slowSpeech?: boolean
+  onSlowSpeechChange(slow: boolean): void
   latencies: number[]
   stats: LatencyStats | null
   /** Topic mode only: how well the tutor stayed inside the words the learner knows. */
@@ -109,6 +112,25 @@ export function SettingsSheet(props: SettingsSheetProps) {
             </Field>
             <p className="text-sm text-muted-foreground">{TURN_TAKING[props.turnTaking].hint}</p>
           </div>
+          {props.slowSpeech !== undefined && (
+            <div className="space-y-1.5">
+              <Field label="Tutor's pace">
+                <Select
+                  value={props.slowSpeech ? 'slower' : 'normal'}
+                  disabled={running}
+                  onChange={(v) => props.onSlowSpeechChange(v === 'slower')}
+                >
+                  <option value="normal">Normal</option>
+                  <option value="slower">Slower</option>
+                </Select>
+              </Field>
+              {props.slowSpeech && (
+                <p className="text-sm text-muted-foreground">
+                  The tutor speaks noticeably slower, with clear pauses between phrases. It says the same things.
+                </p>
+              )}
+            </div>
+          )}
           <Field label="Voice">
             <Select value={props.voice} disabled={running} onChange={props.onVoiceChange}>
               {config.voices.map((v) => (

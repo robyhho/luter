@@ -37,6 +37,21 @@ describe('sessionPrompt', () => {
     expect(topics.map((t) => t.id)).toEqual(allTopics.filter((t) => !t.hidden).map((t) => t.id))
   })
 
+  it('asks for noticeably slower speech with pauses only when slower is on, keeping the content rules', () => {
+    const normal = sessionPrompt('topic', 'food', plan).system
+    const slower = sessionPrompt('topic', 'food', plan, undefined, true).system
+    expect(normal).not.toMatch(/noticeably slower/)
+    expect(slower).toMatch(/noticeably slower/)
+    expect(slower).toMatch(/pause between phrases/)
+    expect(slower).toMatch(/Change only your pace/)
+    expect(slower.startsWith(normal.split('\n\nNew words')[0])).toBe(true)
+  })
+
+  it('never slows an English session down', () => {
+    const scene = { system: 'You are Sam.', kickoff: '(Start.)' }
+    expect(sessionPrompt('fluency', '', null, scene, true).system).toBe('You are Sam.')
+  })
+
   it('leans on the words the plan says the learner knows', () => {
     const { system } = sessionPrompt('topic', 'food', plan)
     expect(system).toContain('米饭, 茶')

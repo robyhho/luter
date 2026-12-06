@@ -27,6 +27,8 @@ export const config = {
   // the docs don't say for 3.1 flash live, so it's only sent to the models listed here.
   voiceLanguage: { fluency: 'en-GB' } as Partial<Record<Mode, string>>,
   voiceLanguageModels: ['gemini-3.8-live'],
+  // Checked 6 Dec 2026 in @google/genai 3.6.1's types and Google's Live API capabilities guide: speechConfig has
+  // no speaking rate or pace field for Live models, so the slower speech setting is a prompt instruction.
 
   // Hints for transcribing the learner. Remove a code if setup ever rejects it.
   transcriptionLanguages: {
@@ -54,6 +56,11 @@ export const config = {
   // `node scripts/check-live.mjs gemini-3.8-live turns` does.
   // Hold to talk keeps sending this long after the button comes up, because people let go as their last word ends.
   holdTailMs: 200,
+
+  // Tutor lines kept in memory to play again: the newest this many, and no more than this much audio in all.
+  // About 6 MB at 24kHz 16-bit; a beginner's line is a few seconds, so the line count usually binds first.
+  replayLines: 20,
+  replaySeconds: 120,
 
   // Mic level (RMS, 0 to 1) that counts as "you are speaking", for latency timing.
   speechRmsThreshold: 0.02,

@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Hand, Layers, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Hand, Layers, LoaderCircle, Mic, Pause, Settings2, Square, Volume2 } from 'lucide-react'
 import type { Me, Mode, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
 import type { FluencyPlan, ItemKind } from '../shared/english'
 import { config } from './config'
@@ -16,6 +16,7 @@ import {
   cachedEnglishCounts,
   englishCounts,
   englishKnowLine,
+  homeHint,
   homeSteps,
   mandarinKnowLine,
   rememberEnglishCounts,
@@ -65,8 +66,6 @@ const ProgressSheet = lazy(() => import('./progress/progress-sheet'))
 const PLAN_WAIT_MS = 4000
 
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'ready' | 'speaking' | 'paused' | 'error'
-
-const topicHint = 'Your tutor speaks first: answer in Mandarin, or in English if you get stuck. Headphones help.'
 
 export function App() {
   const [cache] = useState(cachedProfile)
@@ -159,6 +158,7 @@ function MainScreen({
     remembered('luter.turnTaking') === 'hold' ? 'hold' : 'hands-free',
   )
   const hold = turnTaking === 'hold'
+  const [slowSpeech, setSlowSpeech] = useState(() => remembered('luter.slowSpeech') === 'on')
   // Hold to talk: the main button is down.
   const [holding, setHolding] = useState(false)
   const [status, setStatus] = useState<Status>('idle')
@@ -167,6 +167,7 @@ function MainScreen({
   const [paused, setPaused] = useState(false)
   const [tap, setTap] = useState<AudioTap | null>(null)
   const [lines, setLines] = useState<Line[]>([])
+  const [replaying, setReplaying] = useState<number | null>(null)
   const [selectedWord, setSelectedWord] = useState<{ line: number; index: number; word: string } | null>(null)
   const [latencies, setLatencies] = useState<number[]>([])
   const [log, setLog] = useState<string[]>([])
@@ -223,6 +224,7 @@ function MainScreen({
         if (open) setCardsOpen(true)
       },
       ended: ({ id, lines, interview }) => interview && review.begin(id, interview, lines),
+      replaying: setReplaying,
     })
   }
 
@@ -361,6 +363,11 @@ function MainScreen({
     remember('luter.turnTaking', value)
   }
 
+  function changeSlowSpeech(value: boolean) {
+    setSlowSpeech(value)
+    remember('luter.slowSpeech', value ? 'on' : 'off')
+  }
+
   function changePersonality(id: PersonalityChoice) {
     setPersonality(id)
     remember('luter.personality', id)
@@ -391,6 +398,7 @@ function MainScreen({
       fluency,
       fluencyPlan,
       turnTaking,
+      slowSpeech: mode === 'topic' && slowSpeech,
     })
   }
 
@@ -449,6 +457,7 @@ function MainScreen({
       `Voice: ${voice}`,
       `VAD silence: ${config.vadSilenceMs}ms`,
       `Turn-taking: ${hold ? 'hold to talk' : 'hands free'}`,
+      ...(mode === 'topic' ? [`Speech: ${slowSpeech ? 'slower, asked for in the prompt' : 'normal'}`] : []),
       `Latency: ${stats ? `${stats.count} turns, median ${stats.median}ms, best ${stats.min}ms, worst ${stats.max}ms, ${stats.underOneSecond}% under 1s` : 'none measured'}`,
       `All latencies: ${latencies.join(', ')}`,
       ...(mode === 'topic'
@@ -501,7 +510,7 @@ function MainScreen({
                   {phase === 'connecting' ? 'Getting your tutor…' : 'Ready when you are'}
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  {mode === 'topic' ? topicHint : scenarioById(scenario).hint}
+                  {homeHint(running ? talk : steps.primary, mode, scenario)}
                 </p>
               </div>
             </ConversationEmptyState>
@@ -521,7 +530,19 @@ function MainScreen({
                         }
                       />
                     </Suspense>
-                    {l.who === 'tutor' && l.done && <Translation text={l.translation} />}
+                    {l.who === 'tutor' && l.done && (
+                      <div className="flex items-start gap-2">
+                        <Translation text={l.translation} />
+                        {l.audio && (
+                          <ReplayButton
+                            playing={replaying === l.id}
+                            disabled={holding || (speaking && replaying === null)}
+                            onPlay={() => tutorRef.current?.replay(l.id)}
+                            onStop={() => tutorRef.current?.stopReplay()}
+                          />
+                        )}
+                      </div>
+                    )}
                   </MessageContent>
                   {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
                 </Message>
@@ -623,7 +644,11 @@ function MainScreen({
               role="status"
               className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
             >
-              {statusText(phase, detail, speaking, hold)}
+              {replaying !== null && phase === 'speaking'
+                ? hold
+                  ? 'Playing the line again, hold to talk'
+                  : 'Playing the line again, tap to stop'
+                : statusText(phase, detail, speaking, hold)}
             </p>
             {/* Three columns keep the main button centred whether or not End is showing. */}
             <div className="mt-1 grid w-full max-w-xs grid-cols-[1fr_auto_1fr] items-center">
@@ -756,6 +781,8 @@ function MainScreen({
         onVoiceChange={setVoice}
         turnTaking={turnTaking}
         onTurnTakingChange={changeTurnTaking}
+        slowSpeech={mode === 'topic' ? slowSpeech : undefined}
+        onSlowSpeechChange={changeSlowSpeech}
         latencies={latencies}
         stats={stats}
         drift={mode === 'topic' ? drift : undefined}
@@ -888,6 +915,31 @@ function Translation({ text }: { text: string | null | undefined }) {
     <p className="text-sm text-muted-foreground" aria-live="polite">
       {text ?? 'Translating…'}
     </p>
+  )
+}
+
+/** Plays a finished tutor line again, as quiet as "Show translation" so it doesn't compete with listening. */
+function ReplayButton({
+  playing,
+  disabled,
+  onPlay,
+  onStop,
+}: {
+  playing: boolean
+  disabled: boolean
+  onPlay(): void
+  onStop(): void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={playing ? 'Stop playing this line' : 'Play this line again'}
+      disabled={disabled}
+      onClick={playing ? onStop : onPlay}
+      className="-my-2 ml-auto flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+    >
+      {playing ? <Square className="size-3.5 fill-current" /> : <Volume2 className="size-4" />}
+    </button>
   )
 }
 

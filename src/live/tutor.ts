@@ -10,6 +10,7 @@ import type { FluencySetup } from '../scenarios'
 import { bytesToBase64 } from '../audio/base64'
 import { startMic, type Mic, type MicChunk } from '../audio/mic'
 import { PcmPlayer } from '../audio/player'
+import { Clips } from '../audio/clips'
 import { keepScreenAwake, setAudioSession } from '../device'
 import { IdleWatch, describeFailure, isQuotaRefusal, parseDuration, resumeSeed, type Failure } from './session'
 import { DriftWatch, driftVocabulary, summariseDrift, type DriftSummary } from './drift'
@@ -37,6 +38,8 @@ export interface Line {
   feedback?: FeedbackCard | null
   /** The learner's view of the card. */
   verdict?: Verdict
+  /** Finished tutor lines: true while the line's audio is kept and it can be played again. */
+  audio?: boolean
 }
 
 /** The tutor's voice as a stream, with the context it lives in, for visualisers. */
@@ -61,6 +64,8 @@ export interface StartOptions {
   fluencyPlan?: Promise<FluencyPlan | null>
   /** Fixed for the whole conversation, because the Live API only takes it at setup. Hands free if not given. */
   turnTaking?: TurnTaking
+  /** Topic mode: asks the tutor to speak noticeably slower. The Live API has no speaking rate setting, so it's in the prompt. */
+  slowSpeech?: boolean
 }
 
 export interface TutorEvents {
@@ -82,6 +87,8 @@ export interface TutorEvents {
   ended(conversation: { id: string; lines: Line[]; interview?: ReviewBrief }): void
   /** True while the last conversation's feedback cards can still be agreed or disagreed with before it's saved. */
   rating(open: boolean): void
+  /** The tutor line being played again, or null. */
+  replaying(lineId: number | null): void
 }
 
 /** One conversation's transcript and record, kept apart so a late translation or save can't touch the next one. */
@@ -170,6 +177,16 @@ export class Tutor {
   private nextId = 1
   private saving: Promise<void> | null = null
 
+  // Replay
+  private clips = new Clips(config.replayLines, config.replaySeconds * config.audio.outputSampleRate * 2)
+  /** The current tutor turn's audio as it arrives. */
+  private turnAudio: string[] | null = null
+  /** A turn whose audio all arrived without an interruption, waiting for its line to finish. */
+  private finishedAudio: string[] | null = null
+  private replayingLine: number | null = null
+  private replayCtx?: AudioContext
+  private replayPlayer?: PcmPlayer
+
   // Latency timing
   private lastSpeechAt = 0 // performance.now() when your voice was last above threshold
   private spokeSinceReply = false
@@ -189,6 +206,10 @@ export class Tutor {
     this.tutorMeasured = null
     this.tutorInterrupted = false
     this.heldNudge = null
+    this.stopReplay()
+    this.clips.clear()
+    this.turnAudio = null
+    this.finishedAudio = null
     const conv: Conversation = {
       record: newRecord({ id: crypto.randomUUID(), mode: opts.mode, topicId: opts.topic, now: new Date() }),
       lines: [],
@@ -262,7 +283,7 @@ export class Tutor {
       const scene = opts.mode === 'fluency' ? await fluencyScene(opts.fluency, items) : undefined
       if (ended()) return
       conv.interview = scene?.review
-      this.prompt = sessionPrompt(opts.mode, opts.topic, plan, scene)
+      this.prompt = sessionPrompt(opts.mode, opts.topic, plan, scene, opts.slowSpeech)
       this.kickoff = this.prompt.kickoff
       await this.connect(token)
     } catch (err) {
@@ -373,6 +394,56 @@ export class Tutor {
     }, config.holdTailMs)
   }
 
+  /**
+   * Plays a finished tutor line again. False if its audio isn't kept, or the tutor or the learner is talking.
+   * It goes through the tutor's own player, so hands free stops sending the mic while it plays, as for the tutor.
+   */
+  replay(lineId: number): boolean {
+    const chunks = this.clips.get(lineId)
+    if (!chunks || this.talking || this.modelTurnOpen) return false
+    if (this.player?.playing && this.replayingLine === null) return false
+    this.stopReplay()
+    const player = this.player ?? this.playerForReplay()
+    if (!player) return false
+    this.replayingLine = lineId
+    this.events.replaying(lineId)
+    for (const chunk of chunks) player.enqueue(chunk)
+    this.idle.touch()
+    this.events.log('played a tutor line again')
+    return true
+  }
+
+  stopReplay(): void {
+    if (this.replayingLine === null) return
+    const live = !this.replayPlayer
+    ;(this.replayPlayer ?? this.player)?.clear()
+    if (live) {
+      clearTimeout(this.quietTimer)
+      this.events.speaking(false)
+    }
+    this.endReplay()
+  }
+
+  /** After a conversation its audio is closed, so a replay gets its own, made inside the tap so iOS lets it play. */
+  private playerForReplay(): PcmPlayer | undefined {
+    try {
+      const ctx = (this.replayCtx = new AudioContext())
+      ctx.resume().catch(() => {})
+      return (this.replayPlayer = new PcmPlayer(ctx, (playing) => !playing && this.endReplay()))
+    } catch {
+      return undefined
+    }
+  }
+
+  private endReplay(): void {
+    if (this.replayingLine === null) return
+    this.replayingLine = null
+    this.replayCtx?.close().catch(() => {})
+    this.replayCtx = undefined
+    this.replayPlayer = undefined
+    this.events.replaying(null)
+  }
+
   /** Reading a word's meaning is quiet but not idle, so it holds off the idle timeout. */
   setReading(reading: boolean): void {
     this.reading = reading
@@ -394,7 +465,7 @@ export class Tutor {
     if (attempt !== this.attempt) return
     const languageCode = config.voiceLanguageModels.includes(opts.model) ? config.voiceLanguage[opts.mode] : undefined
     this.events.log(
-      `connecting to ${opts.model} with voice ${opts.voice}${languageCode ? ` (${languageCode})` : ''}, ${this.hold ? 'hold to talk' : 'hands free'}${handle ? ', resuming' : ''}`,
+      `connecting to ${opts.model} with voice ${opts.voice}${languageCode ? ` (${languageCode})` : ''}, ${this.hold ? 'hold to talk' : 'hands free'}${this.slow ? ', slower speech' : ''}${handle ? ', resuming' : ''}`,
     )
     const session = await ai.live.connect({
       model: opts.model,
@@ -578,6 +649,8 @@ export class Tutor {
     this.tutorLine = null
     this.tutorMeasured = null
     this.tutorInterrupted = false
+    this.turnAudio = []
+    this.finishedAudio = null
   }
 
   /** Measures and translates the tutor's line once its late text has had time to arrive. */
@@ -595,6 +668,7 @@ export class Tutor {
     const conv = this.conv
     const line = conv?.lines.find((l) => l.id === this.tutorLine)
     if (!conv || !line) return
+    if (this.finishedAudio) this.keepAudio(conv, line.id, this.finishedAudio)
     const text = line.text.trim()
     if (text === this.tutorMeasured) return
     this.tutorMeasured = text
@@ -626,6 +700,15 @@ export class Tutor {
     this.events.log(`simplify nudge (${known})`)
   }
 
+  private keepAudio(conv: Conversation, id: number, chunks: string[]): void {
+    this.finishedAudio = null
+    for (const old of this.clips.put(id, chunks)) {
+      if (old === this.replayingLine) this.stopReplay()
+      this.patchLine(conv, old, { audio: false })
+    }
+    this.patchLine(conv, id, { audio: true })
+  }
+
   private patchLine(conv: Conversation, id: number, patch: Partial<Line>): void {
     conv.lines = conv.lines.map((l) => (l.id === id ? { ...l, ...patch } : l))
     if (conv === this.conv) this.events.transcript(conv.lines)
@@ -642,6 +725,7 @@ export class Tutor {
     clearTimeout(this.goAwayTimer)
     this.reconnectAfterTurn = false
     this.modelTurnOpen = false
+    this.turnAudio = null // a turn cut off by the drop doesn't get a replay
     this.cut = false
     this.dropTalking() // the new session never got this activity's start
     this.spokeSinceReply = false // the gap isn't reply latency
@@ -727,6 +811,7 @@ export class Tutor {
 
   private onPlayingChange(playing: boolean): void {
     clearTimeout(this.quietTimer)
+    if (!playing) this.endReplay()
     if (playing) this.events.speaking(true)
     // The queue can run dry for a moment between chunks; without the delay the UI flickers to listening.
     else this.quietTimer = setTimeout(() => this.events.speaking(false), 300)
@@ -758,11 +843,16 @@ export class Tutor {
     return this.opts?.turnTaking === 'hold'
   }
 
+  private get slow(): boolean {
+    return this.opts?.mode === 'topic' && this.opts.slowSpeech === true
+  }
+
   /**
    * Silences the tutor at once. In hands free the server keeps generating until it hears the learner, so the rest
    * of the turn is dropped as it arrives; in hold to talk the activity start stops it.
    */
   private cutTutor(): void {
+    this.stopReplay()
     if (!this.player?.playing && !this.modelTurnOpen) return
     this.player?.clear()
     clearTimeout(this.quietTimer)
@@ -825,10 +915,14 @@ export class Tutor {
       if (!data || !this.player || !this.ctx) continue
       const newTurn = !this.modelTurnOpen
       this.modelTurnOpen = true
-      if (newTurn) this.beginTutorTurn()
+      if (newTurn) {
+        this.stopReplay()
+        this.beginTutorTurn()
+      }
       this.idle.touch()
       if (this.cut) continue
       const startAt = this.player.enqueue(data)
+      this.turnAudio?.push(data)
       if (this.awaitingFirstAudio) {
         this.awaitingFirstAudio = false
         if (this.spokeSinceReply) {
@@ -845,6 +939,9 @@ export class Tutor {
     if (sc?.outputTranscription?.text) this.append('tutor', sc.outputTranscription.text)
 
     if (sc?.turnComplete) {
+      // A line cut off part way has no replay: its text and audio wouldn't match.
+      if (this.turnAudio?.length && !this.tutorInterrupted) this.finishedAudio = this.turnAudio
+      this.turnAudio = null
       this.awaitingFirstAudio = true
       this.modelTurnOpen = false
       this.cut = false
