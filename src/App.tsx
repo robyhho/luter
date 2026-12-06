@@ -5,7 +5,7 @@ import type { FluencyPlan, ItemKind } from '../shared/english'
 import { config } from './config'
 import { getFluencyPlan, getMe, getPlan, getProgress, getTopics, putProfile, saveQuickReview, saveSession } from './api'
 import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
-import { Tutor, type AudioTap, type Line, type Status, type TurnTaking } from './live/tutor'
+import { Tutor, loadLiveSdk, type AudioTap, type Line, type Status, type TurnTaking } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
 import { reviewOutbox, sessionOutbox } from './live/outbox'
 import type { LookedUp } from './live/record'
@@ -227,6 +227,13 @@ function MainScreen({
       replaying: setReplaying,
     })
   }
+
+  // Right after first paint, so neither the home screen nor Start waits on the Live SDK. If this fails, Start
+  // loads it again and reports any error itself.
+  useEffect(() => {
+    const warm = setTimeout(() => void loadLiveSdk().catch(() => {}))
+    return () => clearTimeout(warm)
+  }, [])
 
   // Fetched ahead of time so pressing Start isn't slowed down by it.
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { GoogleGenAI, Modality, StartSensitivity, type LiveServerMessage, type Session } from '@google/genai'
+import type { LiveServerMessage, Session } from '@google/genai'
 import type { Language, Mode, SessionPlan, Verdict } from '../../shared/api'
 import type { FluencyPlan } from '../../shared/english'
 import type { FeedbackCard } from '../../shared/feedback'
@@ -120,6 +120,9 @@ const BACKGROUND_WAIT_MS = 8000
 const RATING_WAIT_MS = 2 * 60_000
 /** Transcription chunks come in no guaranteed order, so a tutor turn is measured this long after it ends. */
 const TUTOR_GRACE_MS = 600
+
+/** The SDK is most of the app's JavaScript, so it stays out of the first load and is warmed after first paint instead. */
+export const loadLiveSdk = () => import('@google/genai')
 
 /**
  * One conversation: mic in, audio out, transcript of both sides. It can span
@@ -461,7 +464,8 @@ export class Tutor {
     const opts = this.opts!
     const attempt = ++this.attempt
     this.ready = false
-    const ai = new GoogleGenAI({ apiKey: await token, httpOptions: { apiVersion: config.apiVersion } })
+    const [{ GoogleGenAI, Modality, StartSensitivity }, apiKey] = await Promise.all([loadLiveSdk(), token])
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: config.apiVersion } })
     if (attempt !== this.attempt) return
     const languageCode = config.voiceLanguageModels.includes(opts.model) ? config.voiceLanguage[opts.mode] : undefined
     this.events.log(
