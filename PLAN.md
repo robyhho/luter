@@ -7,7 +7,7 @@ Decisions and design detail are in [PROJECT.md](PROJECT.md). This file only trac
 | 0 | [PHASEZERO.md](PHASEZERO.md) | Spike: talk to it on the Mac, decide if latency and voice are good enough | Done |
 | 1 | [PHASEONE.md](PHASEONE.md) | Talk to it on your phone: voice loop, live pinyin transcript, dictionary, Explain | Done for one user. The second user's Access and first session wait until they join |
 | 2 | [PHASETWO.md](PHASETWO.md) | Profiles and Mandarin topic mode: it knows what you know and stretches it | Built and tested locally. Waits on the production database, a deploy and real sessions to confirm "Done when" |
-| 3 | [PHASETHREE.md](PHASETHREE.md) | English fluency mode with feedback cards | In progress: scenarios and interviews built and unit tested. Dictionary, feedback cards and tracking not started |
+| 3 | [PHASETHREE.md](PHASETHREE.md) | English fluency mode with feedback cards | Built and unit tested locally: scenarios, interviews with a written review, English dictionary, UK voice, feedback cards and tracking. Waits on the remote migrations, a deploy and real sessions on the phone to confirm "Done when" |
 | 4 | [PHASEFOUR.md](PHASEFOUR.md) | Review, progress and polish | Not started |
 | 5 | [PHASEFIVE.md](PHASEFIVE.md) | Living mascot: animated, reacts to the session and looks like it's talking | Not started |
 

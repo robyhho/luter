@@ -22,16 +22,17 @@ A working-level English speaker gets natural conversation practice with useful c
 
 ### Dictionary
 
-- [ ] Bundle a trimmed ECDICT (common words only, to keep the download small)
-- [ ] Tap an English word: popover with Chinese meaning
-- [ ] Group word forms so "run", "ran" and "running" count as one word
-- [ ] Explain button answers in Mandarin
+- [x] Bundle a trimmed ECDICT (common words only, to keep the download small): the 40,000 most common words by BNC or COCA rank, 2.7 MB in `public/ecdict.txt`, built by `scripts/build-ecdict.mjs` and downloaded into IndexedDB on the first English tap
+- [x] Tap an English word: the Chinese meaning shows in the card docked above the main button, like a Chinese word does
+- [x] Group word forms so "run", "ran" and "running" count as one word: each form is filed under its lemma, and lookups are saved by lemma
+- [x] Explain button answers in Mandarin, briefly, then the tutor carries on in English
 
 ### Scenarios
 
 - [x] Scenario chips above the main button: small talk, interview, work meeting, phone call, disagreeing politely. The choice is remembered on the device
 - [x] Fluency prompt per scenario, with the tutor playing a role and opening the conversation
-- [ ] UK voice selected in config
+- [x] UK voice selected in config: `speechConfig.languageCode` is `en-GB` in fluency mode, which sets the accent on `gemini-3.8-live`. No prebuilt voice is British on its own; without the language code every voice is conditioned on US English
+- [ ] Listen on the phone and check the accent sounds British with each voice
 
 ### Tutor personality
 
@@ -53,7 +54,9 @@ Tapping Interview opens a sheet. The chip under the scenarios then reads, for ex
 - [x] Your own job description: paste a whole job advert (at least 200 characters, at most 12,000) and the interview is built from it at the level you picked
 - [x] The interviewer stays in role, never corrects your English, asks one UK-style follow-up probe per answer, and gives short spoken feedback if you ask at the end
 - [ ] Try each role at each level on the phone, and tune the question banks from real sessions
-- [ ] Feedback cards cover interview answers too (comes with the feedback cards below)
+- [x] No feedback cards during an interview. Language fixes go into the written review instead
+- [x] Written review when the interview ends: a tall bottom sheet with, for each question asked, what the interviewer was looking for and a one-line summary of the answer (in Mandarin), the answer rewritten in natural UK English with the learner's own facts and placeholders like "[a number]" for missing ones, and language notes (in Mandarin); then two strengths and two things to work on. Loading state, retry on failure, reopenable until the next session starts, and saved with the session for phase 4
+- [ ] Read a few real reviews and check the improved answers never invent facts
 
 How the job description prompt works:
 
@@ -66,20 +69,21 @@ How the job description prompt works:
 
 ### Feedback cards
 
-- [ ] After each learner turn, a background text model reviews the transcript
-- [ ] Card shows: what was said, a more natural version, a short reason in Mandarin
-- [ ] Only show a card when there is something worth correcting
-- [ ] Cards appear beside the transcript and never interrupt the audio
-- [ ] End of session summary of the cards
+- [x] After each learner turn, a background text model reviews the transcript: the turn once the tutor has answered it, with the tutor turn before as context
+- [x] Card shows: what was said, a more natural version, a short reason in Mandarin
+- [x] Only show a card when there is something worth correcting. A strict prompt, and the Worker drops any card that doesn't quote the learner or explain in Mandarin
+- [x] Cards appear under the learner's line and never interrupt the audio
+- [x] Each card has agree and disagree buttons, for the share agreed with below
+- [x] End of session summary of the cards, a bottom sheet where they can still be rated before the session is saved
 
 ### Tracking
 
-- [ ] Store looked-up words, corrected phrases and new idioms per user
-- [ ] Feed a few of them into the next session's prompt so the tutor works them back in
+- [x] Store looked-up words, corrected phrases and new idioms per user
+- [x] Feed a few of them into the next session's prompt so the tutor works them back in: up to five, least recently resurfaced first, not in interviews
 
 ### Translation line
 
-- [ ] Confirm the phase 2 translation line works English to Mandarin
+- [x] Confirm the phase 2 translation line works English to Mandarin: fluency mode translates from the target (English) to the support language (Mandarin), checked against `/api/translate`
 
 ## Things to measure
 

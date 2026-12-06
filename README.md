@@ -47,9 +47,23 @@ First time:
 
 After that, `npm run deploy` is all you need. When a change adds a migration, run `npm run db:migrate:remote` before deploying; when the topics change, run `npm run db:seed:remote`.
 
+Phase 3 adds three migrations (`0002_feedback_cards`, `0003_interview_reviews`, `0004_english_items`), so run `npm run db:migrate:remote` before its first deploy. It needs no new secrets: feedback cards and interview reviews use the same `GEMINI_API_KEY`.
+
 ## Install on the iPhone
 
 Open the workers.dev URL in Safari, sign in with the email code, then Share → Add to Home Screen. Open Luter from the home screen, allow the mic, press Start.
+
+## Dictionaries
+
+Both dictionaries are static files in `public/`, downloaded into IndexedDB the first time a word is tapped, never in the first load.
+
+- Chinese: `node scripts/build-cedict.mjs` downloads CC-CEDICT and writes `public/cedict.txt`.
+- English: ECDICT's CSV is 66 MB, so download it outside the project, then trim it into `public/ecdict.txt`:
+  ```sh
+  curl -L -o ~/Downloads/ecdict.csv https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv
+  node scripts/build-ecdict.mjs ~/Downloads/ecdict.csv
+  ```
+  The script keeps the 40,000 most common words (`MAX_RANK`) and files each word form under its lemma. Never commit the CSV.
 
 ## Testing
 
@@ -86,9 +100,15 @@ The tutor's face is the mascot, an orange persimmon blob: source art in `design/
 | `worker/index.ts` | The Worker: routes `/api/*` and serves the app |
 | `worker/access.ts` | Who's calling: verifies the Access login (or the localhost dev user) and finds or creates their `users` row |
 | `worker/profile.ts` | `/api/me`, `/api/profile`, `/api/topics` |
-| `worker/plan.ts` | `/api/plan`: the words a topic session leans on, reviews and introduces |
-| `worker/sessions.ts` | `/api/sessions`: saves a session and updates the learner's vocabulary in one batch |
-| `worker/gemini.ts` | `/api/token` (one-use Live token) and `/api/translate` (translation line) |
+| `worker/plan.ts` | `/api/plan`: the words a topic session leans on, reviews and introduces. `/api/fluency-plan`: items from earlier English sessions to bring back |
+| `worker/sessions.ts` | `/api/sessions`: saves a session with its feedback cards, and updates the learner's vocabulary or tracked English, in one batch |
+| `worker/gemini.ts` | `/api/token` (one-use Live token), `/api/translate` (translation line) and `/api/feedback` (feedback cards) |
+| `worker/review.ts` | `/api/review`: the written review after an interview, saved in `interview_reviews` |
+| `shared/feedback.ts`, `shared/review.ts` | Prompts, output schemas and the checks on the model's answers for feedback cards and interview reviews |
+| `shared/english.ts` | What fluency mode tracks (looked-up words, corrected phrases, idioms) for `/api/fluency-plan` and the session save |
+| `src/live/feedback.ts` | Queues learner turns for feedback cards in the background |
+| `src/feedback/`, `src/review/` | The feedback card and its end of session summary; the interview review sheet |
+| `src/dictionary/` | CC-CEDICT and ECDICT lookups, their IndexedDB cache, and the docked word card |
 | `shared/vocab.ts` | Word matching, evidence, strength and decay, picking review and new words, known share per turn. Used by the Worker and the app, tested with `npm test` |
 | `migrations/` | D1 schema, applied with `npm run db:migrate:local` or `:remote` |
 | `wrangler.jsonc` | Worker config, Access vars, D1 binding |
