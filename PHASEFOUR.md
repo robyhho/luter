@@ -37,7 +37,7 @@ Ranked by whether the goal fails without it. Everything outside "Must" waits unt
   - Hold to talk: hold the main button to speak and let go to send. Automatic voice detection is off and the app sends the Live API's activity start and end signals itself. Pressing while the tutor is speaking interrupts it
 - [x] Both modes keep the one mic capture open for the whole session and only gate what is sent, because a second capture mutes the first on iOS
 - [x] The main button says which mode it's in and what it's doing, in words: "Listening", "Hold to talk", "Tutor speaking, tap to interrupt"
-- [x] Check the exact Live API field names and that `gemini-3.8-live` accepts them before building. Field names checked in `@google/genai` 3.6.1 and Google's Live API guide (note in `src/config.ts`). `node scripts/check-live.mjs gemini-3.8-live turns` on the real model: both setups accepted. With detection off, text on its own gets an answer and an activity start interrupts an answer, as built. An activity end with no audio since the activity start closes the session with error 1007, text inside it or not, so hold to talk sends text outside activities, holds text asked for mid-press until release, and adds 40 ms of silence to a press that sent no audio. That padding is still to confirm in a rerun
+- [x] Check the exact Live API field names and that `gemini-3.8-live` accepts them before building. Field names checked in `@google/genai` 3.6.1 and Google's Live API guide (note in `src/config.ts`). `node scripts/check-live.mjs gemini-3.8-live turns` on the real model: both setups accepted. With detection off, text on its own gets an answer and an activity start interrupts an answer, as built. An activity end with no audio since the activity start closes the session with error 1007, text inside it or not, so hold to talk sends text outside activities, holds text asked for mid-press until release, and adds 40 ms of silence to a press that sent no audio. A rerun confirmed it: after a silent press the session stays open and answers text, though the tutor replies to the silence
 
 #### Home screen: one next step
 
@@ -84,15 +84,14 @@ Ranked by whether the goal fails without it. Everything outside "Must" waits unt
 
 ### Checks on the phone before the window
 
-Everything above is built and unit tested, and the screens were walked at phone size in the browser, but none of it has run against the real Live model or on the iPhone yet.
+Everything above is built and unit tested, the screens were walked at phone size in the browser, and the turn-taking setup passed `scripts/check-live.mjs` on the real model, but none of it has run on the iPhone yet.
 
-1. Rerun `node scripts/check-live.mjs gemini-3.8-live turns`: "a silent press" should say the session is still open, and both "text after" lines should say yes.
-2. Hands free: knock on the table and cough while the tutor speaks, and it carries on; tap the main button and it stops. The debug log says "server interrupted the tutor (voice detected, not the button)" only for accidental cut-offs.
-3. Hold to talk: hold, speak, let go, and the tutor answers; holding while it speaks cuts it off. Check iOS doesn't show a callout or select text on a long press.
-4. Airplane mode mid-session (Wi-Fi off too): "No connection. Trying to reconnect…", then after a minute "Lost the connection. Your conversation is saved…". Off again within 20 seconds and it carries on without greeting you again.
-5. Quick review: the first card's word plays by itself on iOS, and the Mandarin voice sounds right. If it doesn't, build the cached Gemini voice fallback.
-6. Slower pace: the tutor clearly slows down from the prompt alone.
-7. Replay a tutor line during and after a session.
+1. Hands free: knock on the table and cough while the tutor speaks, and it carries on; tap the main button and it stops. The debug log says "server interrupted the tutor (voice detected, not the button)" only for accidental cut-offs.
+2. Hold to talk: hold, speak, let go, and the tutor answers; holding while it speaks cuts it off. Check iOS doesn't show a callout or select text on a long press.
+3. Airplane mode mid-session (Wi-Fi off too): "No connection. Trying to reconnect…", then after a minute "Lost the connection. Your conversation is saved…". Off again within 20 seconds and it carries on without greeting you again.
+4. Quick review: the first card's word plays by itself on iOS, and the Mandarin voice sounds right. If it doesn't, build the cached Gemini voice fallback.
+5. Slower pace: the tutor clearly slows down from the prompt alone.
+6. Replay a tutor line during and after a session.
 
 ## Done when
 
