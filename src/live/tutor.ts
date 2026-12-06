@@ -124,6 +124,9 @@ const TUTOR_GRACE_MS = 600
 /** The SDK is most of the app's JavaScript, so it stays out of the first load and is warmed after first paint instead. */
 export const loadLiveSdk = () => import('@google/genai')
 
+const pcmBlob = (pcm: Uint8Array) => ({ data: bytesToBase64(pcm), mimeType: 'audio/pcm;rate=16000' })
+const silence = () => pcmBlob(new Uint8Array(config.audio.micChunkSamples * 2))
+
 /**
  * One conversation: mic in, audio out, transcript of both sides. It can span
  * several Live sessions: when the server sends GoAway or the socket drops, it
@@ -175,6 +178,10 @@ export class Tutor {
   /** Hold to talk: the button is down, or was let go less than holdTailMs ago. */
   private talking = false
   private releaseTimer?: ReturnType<typeof setTimeout>
+  /** Hold to talk: some mic audio went out since the activity start. */
+  private activityHasAudio = false
+  /** Text asked for while the button was down, sent once the activity has ended. */
+  private heldText: string[] = []
   /** A simplify nudge waiting for a moment the tutor can take it. */
   private heldNudge: { share: number | null } | null = null
   private nextId = 1
@@ -383,6 +390,7 @@ export class Tutor {
     }
     this.cutTutor()
     this.talking = true
+    this.activityHasAudio = false
     this.session.sendRealtimeInput({ activityStart: {} })
   }
 
@@ -393,7 +401,10 @@ export class Tutor {
     this.releaseTimer = setTimeout(() => {
       this.releaseTimer = undefined
       this.talking = false
+      // gemini-3.8-live closes the session (1007) on an activity end with no audio in it, as a quick tap can make.
+      if (!this.activityHasAudio) this.session?.sendRealtimeInput({ audio: silence() })
       this.session?.sendRealtimeInput({ activityEnd: {} })
+      for (const text of this.heldText.splice(0)) this.session?.sendRealtimeInput({ text })
     }, config.holdTailMs)
   }
 
@@ -829,9 +840,8 @@ export class Tutor {
       this.idle.touch()
     }
     if (!this.ready) return
-    this.session?.sendRealtimeInput({
-      audio: { data: bytesToBase64(new Uint8Array(pcm)), mimeType: 'audio/pcm;rate=16000' },
-    })
+    this.session?.sendRealtimeInput({ audio: pcmBlob(new Uint8Array(pcm)) })
+    this.activityHasAudio = true
   }
 
   /**
@@ -871,14 +881,16 @@ export class Tutor {
     clearTimeout(this.releaseTimer)
     this.releaseTimer = undefined
     this.talking = false
+    this.heldText = []
   }
 
   /**
-   * Sent plainly in both modes: with automatic activity detection off, gemini-3.8-live answers text on its own but
-   * not text wrapped in activity signals.
+   * Sent plainly in both modes: with automatic activity detection off, gemini-3.8-live answers text on its own, but
+   * text inside an activity goes unanswered and doesn't count as its audio, so while the button is down it waits.
    */
   private sendText(text: string): void {
-    this.session?.sendRealtimeInput({ text })
+    if (this.hold && this.talking) this.heldText.push(text)
+    else this.session?.sendRealtimeInput({ text })
   }
 
   private onMessage(m: LiveServerMessage): void {

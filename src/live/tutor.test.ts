@@ -561,7 +561,30 @@ describe('Tutor turn-taking, hold to talk', () => {
     await vi.advanceTimersByTimeAsync(300)
     tutor.stopTalking()
     await vi.advanceTimersByTimeAsync(300)
-    expect(sent()).toEqual(['activityStart', 'activityEnd'])
+    expect(sent()).toEqual(['activityStart', 'audio', 'activityEnd'])
+  })
+
+  it('adds a moment of silence to a press that sent no audio, because the server closes on an empty activity', async () => {
+    const tutor = await live('hold')
+    current().sendRealtimeInput.mockClear()
+    tutor.startTalking()
+    tutor.stopTalking()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sent()).toEqual(['activityStart', 'audio', 'activityEnd'])
+    const [{ audio }] = current().sendRealtimeInput.mock.calls[1]
+    expect(atob(audio.data)).toMatch(/^\0+$/)
+  })
+
+  it('holds text asked for while the button is down until the activity has ended', async () => {
+    const tutor = await live('hold')
+    current().sendRealtimeInput.mockClear()
+    tutor.startTalking()
+    micChunk()
+    expect(tutor.explain('火锅')).toBe(true)
+    expect(sent()).toEqual(['activityStart', 'audio'])
+    tutor.stopTalking()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sent()).toEqual(['activityStart', 'audio', 'activityEnd', 'text'])
   })
 
   it('cuts the tutor off when pressed while it talks', async () => {

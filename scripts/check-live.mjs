@@ -158,6 +158,7 @@ async function turnTaking() {
     const hold = () => openSession({ automaticActivityDetection: { disabled: true } })
     const hello = { text: 'Say hello in one short sentence.' }
     const goodbye = { text: 'Say goodbye in one short sentence.' }
+    const silence = { data: Buffer.alloc(1280).toString('base64'), mimeType: 'audio/pcm;rate=16000' }
 
     let s = await hold()
     line('hold to talk: automatic activity detection off', s.outcome())
@@ -172,23 +173,27 @@ async function turnTaking() {
         s.send({ activityStart: {} })
         const cut = await s.waitFor((m) => m.serverContent?.interrupted, 5000)
         line('  activityStart mid-answer interrupts it', cut ? 'yes, interrupted' : `no interrupted in 5s (${s.state()})`)
-        // A press with no speech, as a quick tap on the button sends.
+        // The app pads a press that sent no audio with a silent chunk, because an empty activity closes the session.
+        s.send({ audio: silence })
         s.send({ activityEnd: {} })
         await s.waitFor(turnDone, 4000)
         s.send(goodbye)
-        line('  text after that empty activity gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
+        line('  text after that press gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
       } else {
         line('  activityStart mid-answer interrupts it', `not tried, the count got no answer (${s.state()})`)
       }
       s.close()
 
+      // A quick tap with no speech, as the app sends it.
       s = await hold()
       s.send({ activityStart: {} })
-      s.send(hello)
+      s.send({ audio: silence })
       s.send({ activityEnd: {} })
-      line('  text between activityStart and activityEnd', (await s.waitFor(audio, 10000)) ? 'answered' : `no answer (${s.state()})`)
+      const replied = await s.waitFor(audio, 4000)
+      line('  a silent press', `${s.state()}, ${replied ? 'the tutor replied to it' : 'no reply'}`)
+      if (replied) await s.waitFor(turnDone, 15000)
       s.send(goodbye)
-      line('  plain text after that gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
+      line('  text after a silent press gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
     }
     s.close()
   } catch (e) {

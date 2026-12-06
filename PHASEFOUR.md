@@ -37,7 +37,7 @@ Ranked by whether the goal fails without it. Everything outside "Must" waits unt
   - Hold to talk: hold the main button to speak and let go to send. Automatic voice detection is off and the app sends the Live API's activity start and end signals itself. Pressing while the tutor is speaking interrupts it
 - [x] Both modes keep the one mic capture open for the whole session and only gate what is sent, because a second capture mutes the first on iOS
 - [x] The main button says which mode it's in and what it's doing, in words: "Listening", "Hold to talk", "Tutor speaking, tap to interrupt"
-- [x] Check the exact Live API field names and that `gemini-3.8-live` accepts them before building. Field names checked in `@google/genai` 3.6.1 and Google's Live API guide (note in `src/config.ts`). `node scripts/check-live.mjs gemini-3.8-live turns` on the real model: both setups accepted. With detection off, text on its own gets an answer and text wrapped in activity signals doesn't, so hold to talk now sends text plainly. Whether an activity start interrupts the server's answer is still to see in a rerun; pressing the button stops playback locally either way
+- [x] Check the exact Live API field names and that `gemini-3.8-live` accepts them before building. Field names checked in `@google/genai` 3.6.1 and Google's Live API guide (note in `src/config.ts`). `node scripts/check-live.mjs gemini-3.8-live turns` on the real model: both setups accepted. With detection off, text on its own gets an answer and an activity start interrupts an answer, as built. An activity end with no audio since the activity start closes the session with error 1007, text inside it or not, so hold to talk sends text outside activities, holds text asked for mid-press until release, and adds 40 ms of silence to a press that sent no audio. That padding is still to confirm in a rerun
 
 #### Home screen: one next step
 
@@ -86,7 +86,7 @@ Ranked by whether the goal fails without it. Everything outside "Must" waits unt
 
 Everything above is built and unit tested, and the screens were walked at phone size in the browser, but none of it has run against the real Live model or on the iPhone yet.
 
-1. Rerun `node scripts/check-live.mjs gemini-3.8-live turns` for its last line, whether an activity start interrupts an answer. The first run, on 6 December, confirmed the rest.
+1. Rerun `node scripts/check-live.mjs gemini-3.8-live turns`: "a silent press" should say the session is still open, and both "text after" lines should say yes.
 2. Hands free: knock on the table and cough while the tutor speaks, and it carries on; tap the main button and it stops. The debug log says "server interrupted the tutor (voice detected, not the button)" only for accidental cut-offs.
 3. Hold to talk: hold, speak, let go, and the tutor answers; holding while it speaks cuts it off. Check iOS doesn't show a callout or select text on a long press.
 4. Airplane mode mid-session (Wi-Fi off too): "No connection. Trying to reconnect…", then after a minute "Lost the connection. Your conversation is saved…". Off again within 20 seconds and it carries on without greeting you again.
