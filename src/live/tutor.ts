@@ -1,4 +1,4 @@
-import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai'
+import { GoogleGenAI, Modality, StartSensitivity, type LiveServerMessage, type Session } from '@google/genai'
 import type { Language, Mode, SessionPlan, Verdict } from '../../shared/api'
 import type { FluencyPlan } from '../../shared/english'
 import type { FeedbackCard } from '../../shared/feedback'
@@ -19,6 +19,9 @@ import { TranslationQueue } from './translations'
 import { FeedbackQueue } from './feedback'
 
 export type Status = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'
+
+/** Hands free: the server hears when you start and stop talking. Hold: you hold the main button while you talk. */
+export type TurnTaking = 'hands-free' | 'hold'
 
 export interface Line {
   id: number
@@ -56,6 +59,8 @@ export interface StartOptions {
   fluency?: FluencySetup
   /** Fluency mode outside interviews: items from earlier sessions, fetched ahead. Resolves to null if they couldn't be. */
   fluencyPlan?: Promise<FluencyPlan | null>
+  /** Fixed for the whole conversation, because the Live API only takes it at setup. Hands free if not given. */
+  turnTaking?: TurnTaking
 }
 
 export interface TutorEvents {
@@ -148,6 +153,11 @@ export class Tutor {
   private tutorMeasured: string | null = null
   private tutorGrace?: ReturnType<typeof setTimeout>
   private tutorInterrupted = false
+  /** The learner cut the tutor off with the button while the server was still sending the turn, so the rest is dropped. */
+  private cut = false
+  /** Hold to talk: the button is down, or was let go less than holdTailMs ago. */
+  private talking = false
+  private releaseTimer?: ReturnType<typeof setTimeout>
   /** A simplify nudge waiting for a moment the tutor can take it. */
   private heldNudge: { share: number | null } | null = null
   private nextId = 1
@@ -268,7 +278,7 @@ export class Tutor {
   /** Asks the tutor to explain a word from the transcript, then carry on. False if no session is live. */
   explain(word: string, words: LookedUp[] = [{ word }]): boolean {
     if (!this.ready || !this.session || !this.prompt) return false
-    this.session.sendRealtimeInput({ text: this.prompt.explain(word) })
+    this.sendText(this.prompt.explain(word))
     this.idle.touch()
     this.events.log(`explain ${word}`)
     this.lookedUp('explain', words)
@@ -322,6 +332,37 @@ export class Tutor {
     this.events.log('resumed')
   }
 
+  /** Hands free: mic audio isn't sent while the tutor talks, so tapping the button is the way to cut in. */
+  interrupt(): void {
+    if (!this.hold) this.cutTutor()
+  }
+
+  /** Hold to talk: the button went down. Pressing while the tutor talks cuts it off. */
+  startTalking(): void {
+    if (!this.hold || !this.ready || !this.session) return
+    this.idle.touch()
+    if (this.talking) {
+      // Pressed again before the last release was sent, so it's the same turn.
+      clearTimeout(this.releaseTimer)
+      this.releaseTimer = undefined
+      return
+    }
+    this.cutTutor()
+    this.talking = true
+    this.session.sendRealtimeInput({ activityStart: {} })
+  }
+
+  /** Hold to talk: the button came up. Sending carries on briefly, because people let go as their last word ends. */
+  stopTalking(): void {
+    if (!this.talking || this.releaseTimer) return
+    this.idle.touch()
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = undefined
+      this.talking = false
+      this.session?.sendRealtimeInput({ activityEnd: {} })
+    }, config.holdTailMs)
+  }
+
   /** Reading a word's meaning is quiet but not idle, so it holds off the idle timeout. */
   setReading(reading: boolean): void {
     this.reading = reading
@@ -343,7 +384,7 @@ export class Tutor {
     if (attempt !== this.attempt) return
     const languageCode = config.voiceLanguageModels.includes(opts.model) ? config.voiceLanguage[opts.mode] : undefined
     this.events.log(
-      `connecting to ${opts.model} with voice ${opts.voice}${languageCode ? ` (${languageCode})` : ''}${handle ? ', resuming' : ''}`,
+      `connecting to ${opts.model} with voice ${opts.voice}${languageCode ? ` (${languageCode})` : ''}, ${this.hold ? 'hold to talk' : 'hands free'}${handle ? ', resuming' : ''}`,
     )
     const session = await ai.live.connect({
       model: opts.model,
@@ -354,7 +395,10 @@ export class Tutor {
         inputAudioTranscription: { languageCodes: config.transcriptionLanguages[opts.mode] },
         outputAudioTranscription: {},
         realtimeInputConfig: {
-          automaticActivityDetection: { silenceDurationMs: config.vadSilenceMs },
+          automaticActivityDetection: this.hold
+            ? { disabled: true }
+            : // Low, so a cough or a tap on the table doesn't start a turn between the tutor's turns.
+              { silenceDurationMs: config.vadSilenceMs, startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW },
         },
         // Without compression an audio session stops at 15 minutes.
         contextWindowCompression: { slidingWindow: {} },
@@ -393,6 +437,8 @@ export class Tutor {
     this.reconnecting = null
     this.reconnectAfterTurn = false
     this.modelTurnOpen = false
+    this.cut = false
+    this.dropTalking()
     this.mic?.stop()
     this.player?.clear()
     clearTimeout(this.quietTimer)
@@ -545,7 +591,7 @@ export class Tutor {
       this.events.log(`tutor drifted (${known}), nudge held for the next turn`)
       return
     }
-    this.session.sendRealtimeInput({ text: this.prompt.simplify })
+    this.sendText(this.prompt.simplify)
     this.heldNudge = null
     conv.nudges += 1
     this.events.log(`simplify nudge (${known})`)
@@ -567,6 +613,8 @@ export class Tutor {
     clearTimeout(this.goAwayTimer)
     this.reconnectAfterTurn = false
     this.modelTurnOpen = false
+    this.cut = false
+    this.dropTalking() // the new session never got this activity's start
     this.spokeSinceReply = false // the gap isn't reply latency
     this.awaitingFirstAudio = true
     this.reconnecting = this.handle ? 'resume' : 'fresh'
@@ -614,8 +662,8 @@ export class Tutor {
   }
 
   private onMicChunk({ pcm, rms }: MicChunk): void {
-    if (this.paused) return
-    if (rms > config.speechRmsThreshold && !this.player?.playing) {
+    if (this.paused || !this.sendingMic) return
+    if (rms > config.speechRmsThreshold) {
       this.lastSpeechAt = performance.now()
       this.spokeSinceReply = true
       this.idle.touch()
@@ -624,6 +672,51 @@ export class Tutor {
     this.session?.sendRealtimeInput({
       audio: { data: bytesToBase64(new Uint8Array(pcm)), mimeType: 'audio/pcm;rate=16000' },
     })
+  }
+
+  /**
+   * Hands free sends the mic except while the tutor is talking, so a noise or the tutor's own voice from the
+   * speaker can't cut it off. Hold to talk sends it only while the button is down.
+   */
+  private get sendingMic(): boolean {
+    if (this.hold) return this.talking
+    return this.cut || (!this.modelTurnOpen && !this.player?.playing)
+  }
+
+  private get hold(): boolean {
+    return this.opts?.turnTaking === 'hold'
+  }
+
+  /**
+   * Silences the tutor at once. In hands free the server keeps generating until it hears the learner, so the rest
+   * of the turn is dropped as it arrives; in hold to talk the activity start stops it.
+   */
+  private cutTutor(): void {
+    if (!this.player?.playing && !this.modelTurnOpen) return
+    this.player?.clear()
+    clearTimeout(this.quietTimer)
+    this.events.speaking(false)
+    this.cut = this.modelTurnOpen
+    this.awaitingFirstAudio = true
+    this.tutorInterrupted = true
+    this.events.log('you interrupted the tutor (button)')
+  }
+
+  private dropTalking(): void {
+    clearTimeout(this.releaseTimer)
+    this.releaseTimer = undefined
+    this.talking = false
+  }
+
+  /**
+   * With automatic activity detection off, a turn ends only at an activity end, so text sent outside one might never
+   * be answered. While the button is down the text is already inside one.
+   */
+  private sendText(text: string): void {
+    const bracket = this.hold && !this.talking
+    if (bracket) this.session?.sendRealtimeInput({ activityStart: {} })
+    this.session?.sendRealtimeInput({ text })
+    if (bracket) this.session?.sendRealtimeInput({ activityEnd: {} })
   }
 
   private onMessage(m: LiveServerMessage): void {
@@ -643,10 +736,13 @@ export class Tutor {
 
     const sc = m.serverContent
     if (sc?.interrupted) {
+      // Accidental interruptions are counted from this log, so say whether the button caused it.
+      const cause = this.cut || this.hold ? 'after your button' : 'voice detected, not the button'
+      this.cut = false
       this.player?.clear()
       this.awaitingFirstAudio = true
       this.modelTurnOpen = false
-      this.events.log('interrupted')
+      this.events.log(`server interrupted the tutor (${cause})`)
       this.tutorInterrupted = true
       this.settleTutorTurn()
     }
@@ -658,6 +754,7 @@ export class Tutor {
       this.modelTurnOpen = true
       if (newTurn) this.beginTutorTurn()
       this.idle.touch()
+      if (this.cut) continue
       const startAt = this.player.enqueue(data)
       if (this.awaitingFirstAudio) {
         this.awaitingFirstAudio = false
@@ -677,6 +774,7 @@ export class Tutor {
     if (sc?.turnComplete) {
       this.awaitingFirstAudio = true
       this.modelTurnOpen = false
+      this.cut = false
       this.reconnectsSinceTurn = 0
       this.settleTutorTurn()
       if (this.reconnectAfterTurn) this.reconnect('goAway')
@@ -702,7 +800,7 @@ export class Tutor {
   private startConversation(): void {
     if (!this.ready || !this.session || this.kickedOff) return
     this.kickedOff = true
-    this.session.sendRealtimeInput({ text: this.kickoff })
+    this.sendText(this.kickoff)
   }
 
   private onClose(e: CloseEvent): void {

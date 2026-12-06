@@ -7,22 +7,25 @@ import { sessionPrompt } from '../prompts'
 import { defaultInterview, type ScenarioId } from '../scenarios'
 import type { FluencyPlan } from '../../shared/english'
 import { sessionOutbox } from './outbox'
-import { Tutor, type Line, type TutorEvents } from './tutor'
+import { Tutor, type Line, type TurnTaking, type TutorEvents } from './tutor'
 
 interface FakeSession {
   sendRealtimeInput: ReturnType<typeof vi.fn>
   close: ReturnType<typeof vi.fn>
   onmessage(m: LiveServerMessage): void
+  config: { realtimeInputConfig?: unknown }
 }
 
 const sessions: FakeSession[] = []
+const players: { playing: boolean }[] = []
 
 vi.mock('@google/genai', () => ({
   Modality: { AUDIO: 'AUDIO' },
+  StartSensitivity: { START_SENSITIVITY_LOW: 'START_SENSITIVITY_LOW' },
   GoogleGenAI: class {
     live = {
-      connect: async ({ callbacks }: { callbacks: { onmessage(m: LiveServerMessage): void } }) => {
-        const session = { sendRealtimeInput: vi.fn(), close: vi.fn(), onmessage: callbacks.onmessage }
+      connect: async ({ callbacks, config }: { callbacks: { onmessage(m: LiveServerMessage): void }; config: FakeSession['config'] }) => {
+        const session = { sendRealtimeInput: vi.fn(), close: vi.fn(), onmessage: callbacks.onmessage, config }
         sessions.push(session)
         return session
       },
@@ -34,10 +37,16 @@ vi.mock('../audio/player', () => ({
   PcmPlayer: class {
     output = { connect() {} }
     playing = false
+    constructor() {
+      players.push(this)
+    }
     enqueue() {
+      this.playing = true
       return 0
     }
-    clear() {}
+    clear() {
+      this.playing = false
+    }
   },
 }))
 vi.mock('../device', () => ({ keepScreenAwake: () => () => {}, setAudioSession() {} }))
@@ -71,13 +80,14 @@ const doc = {
 }
 
 let lines: Line[] = []
+let logs: string[] = []
 let rating = false
 let ended: Parameters<TutorEvents['ended']>[0][] = []
 const events: TutorEvents = {
   status() {},
   transcript: (l) => (lines = l),
   latency() {},
-  log() {},
+  log: (m) => logs.push(m),
   speaking() {},
   audio() {},
   paused() {},
@@ -90,7 +100,9 @@ const events: TutorEvents = {
 beforeEach(() => {
   vi.useFakeTimers()
   sessions.length = 0
+  players.length = 0
   lines = []
+  logs = []
   rating = false
   ended = []
   store.clear()
@@ -117,9 +129,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function live(): Promise<Tutor> {
+async function live(turnTaking?: TurnTaking): Promise<Tutor> {
   const tutor = new Tutor(events)
-  await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve(plan) })
+  await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve(plan), turnTaking })
   current().onmessage({ setupComplete: {} } as LiveServerMessage)
   return tutor
 }
@@ -133,6 +145,10 @@ const turnComplete = () => send({ turnComplete: true })
 const nudgesSent = () => sessions.flatMap((s) => s.sendRealtimeInput.mock.calls).filter(([m]) => m.text === simplify).length
 const outbox = () => sessionOutbox.entries().map((e) => [e.save.turns.length, e.final])
 const grace = () => vi.advanceTimersByTimeAsync(1000)
+const micChunk = () => vi.mocked(startMic).mock.calls.at(-1)![1]({ pcm: new ArrayBuffer(4), rms: 0.1 })
+const sent = () => current().sendRealtimeInput.mock.calls.map(([m]) => Object.keys(m)[0])
+const audioSent = () => sent().filter((k) => k === 'audio').length
+const tutorFinishesPlaying = () => (players[players.length - 1].playing = false)
 
 describe('Tutor transcript', () => {
   it('keeps a tutor line whole when a learner chunk lands in the middle of it', async () => {
@@ -437,5 +453,119 @@ describe('Tutor feedback cards', () => {
     await vi.waitFor(() => expect(rating).toBe(true))
     await vi.advanceTimersByTimeAsync(2 * 60_000)
     expect(saveSession).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Tutor turn-taking, hands free', () => {
+  it('asks for low start-of-speech sensitivity with automatic activity detection on', async () => {
+    await live()
+    expect(current().config.realtimeInputConfig).toEqual({
+      automaticActivityDetection: { silenceDurationMs: 600, startOfSpeechSensitivity: 'START_SENSITIVITY_LOW' },
+    })
+  })
+
+  it("doesn't send the mic while the tutor is talking, and does again once it has finished", async () => {
+    await live()
+    micChunk()
+    expect(audioSent()).toBe(1)
+    audio()
+    micChunk()
+    turnComplete()
+    micChunk() // the turn has all arrived but is still playing
+    expect(audioSent()).toBe(1)
+    tutorFinishesPlaying()
+    micChunk()
+    expect(audioSent()).toBe(2)
+  })
+
+  it('lets a tap cut the tutor off, drops the rest of its turn and logs it as deliberate', async () => {
+    const tutor = await live()
+    audio()
+    tutor.interrupt()
+    expect(players[0].playing).toBe(false)
+    micChunk()
+    expect(audioSent()).toBe(1)
+    audio() // the server is still sending the turn it was cut off in
+    expect(players[0].playing).toBe(false)
+    send({ interrupted: true })
+    expect(logs).toContain('you interrupted the tutor (button)')
+    expect(logs).toContain('server interrupted the tutor (after your button)')
+
+    audio() // the reply to what the learner said next
+    expect(players[0].playing).toBe(true)
+  })
+
+  it('logs a server interruption without a tap as not the button', async () => {
+    await live()
+    audio()
+    send({ interrupted: true })
+    expect(logs).toContain('server interrupted the tutor (voice detected, not the button)')
+  })
+
+  it("doesn't drop the next turn after a tap on a turn that had already all arrived", async () => {
+    const tutor = await live()
+    audio()
+    turnComplete()
+    tutor.interrupt()
+    expect(players[0].playing).toBe(false)
+    audio()
+    expect(players[0].playing).toBe(true)
+  })
+})
+
+describe('Tutor turn-taking, hold to talk', () => {
+  it('turns automatic activity detection off', async () => {
+    await live('hold')
+    expect(current().config.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } })
+  })
+
+  it('wraps the kickoff in activity signals so the tutor answers it', async () => {
+    await live('hold')
+    expect(sent()).toEqual(['activityStart', 'text', 'activityEnd'])
+  })
+
+  it('sends the mic only while the button is down, between activity start and end', async () => {
+    const tutor = await live('hold')
+    current().sendRealtimeInput.mockClear()
+    micChunk()
+    tutor.startTalking()
+    micChunk()
+    tutor.stopTalking()
+    micChunk() // just after letting go, the end of the last word
+    await vi.advanceTimersByTimeAsync(300)
+    micChunk()
+    expect(sent()).toEqual(['activityStart', 'audio', 'audio', 'activityEnd'])
+  })
+
+  it('keeps one turn going when the button is pressed again straight after letting go', async () => {
+    const tutor = await live('hold')
+    current().sendRealtimeInput.mockClear()
+    tutor.startTalking()
+    tutor.stopTalking()
+    tutor.startTalking()
+    await vi.advanceTimersByTimeAsync(300)
+    tutor.stopTalking()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sent()).toEqual(['activityStart', 'activityEnd'])
+  })
+
+  it('cuts the tutor off when pressed while it talks', async () => {
+    const tutor = await live('hold')
+    audio()
+    tutor.startTalking()
+    expect(players[0].playing).toBe(false)
+    send({ interrupted: true })
+    expect(logs).toContain('you interrupted the tutor (button)')
+    expect(logs).toContain('server interrupted the tutor (after your button)')
+  })
+
+  it("doesn't send a release to a new session after a reconnect mid-press", async () => {
+    const tutor = await live('hold')
+    tutor.startTalking()
+    tutor.testReconnect(false)
+    await vi.waitFor(() => expect(sessions).toHaveLength(2))
+    tutor.stopTalking()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(current().sendRealtimeInput).not.toHaveBeenCalledWith({ activityEnd: {} })
   })
 })

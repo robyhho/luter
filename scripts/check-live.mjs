@@ -1,5 +1,6 @@
 // Diagnoses why the browser can't open a Live session. Never prints the key.
-// Run from the project folder: node scripts/check-live.mjs
+// Run from the project folder: node scripts/check-live.mjs [model]
+// Turn-taking settings only: node scripts/check-live.mjs gemini-3.8-live turns
 import { readFileSync } from 'node:fs'
 
 const env = readFileSync('.env.local', 'utf8')
@@ -53,6 +54,11 @@ function live(label, url) {
 const wsPath = (v, method = 'BidiGenerateContent') =>
   `${host}/ws/google.ai.generativelanguage.${v}.GenerativeService.${method}`
 
+if (process.argv[3] === 'turns') {
+  await turnTaking()
+  process.exit(0)
+}
+
 console.log('REST')
 await rest('list models, key in header', `https://${host}/v1beta/models`, { 'x-goog-api-key': key })
 await rest('list models, key in URL (?key=)', `https://${host}/v1beta/models?key=${key}`)
@@ -79,4 +85,96 @@ try {
   }
 } catch (e) {
   console.log(`${'create token'.padEnd(44)} FAILED ${e.message}`)
+}
+
+async function ephemeralToken() {
+  const r = await fetch(`https://${host}/v1alpha/auth_tokens`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify({ uses: 1 }),
+  })
+  const j = await r.json()
+  if (!j.name) throw new Error(`create token HTTP ${r.status} ${hide(JSON.stringify(j.error ?? j)).slice(0, 200)}`)
+  return j.name
+}
+
+// A session set up the way the app sets one up, with what the server sends kept so steps can wait on it.
+async function openSession(realtimeInputConfig) {
+  const ws = new WebSocket(`wss://${wsPath('v1alpha', 'BidiGenerateContentConstrained')}?access_token=${await ephemeralToken()}`)
+  const messages = []
+  const watchers = new Set()
+  let closed = ''
+  const waitFor = (test, ms) =>
+    new Promise((resolve) => {
+      let seen = messages.length
+      const done = (ok) => {
+        clearTimeout(timer)
+        watchers.delete(look)
+        resolve(ok)
+      }
+      const look = () => {
+        while (seen < messages.length) if (test(messages[seen++])) return done(true)
+        if (closed) done(false)
+      }
+      const timer = setTimeout(() => done(false), ms)
+      watchers.add(look)
+    })
+  const setup = waitFor((m) => m.setupComplete, 10000)
+  ws.onopen = () =>
+    ws.send(JSON.stringify({ setup: { model: `models/${model}`, generationConfig: { responseModalities: ['AUDIO'] }, realtimeInputConfig } }))
+  ws.onmessage = async (e) => {
+    messages.push(JSON.parse(typeof e.data === 'string' ? e.data : await new Response(e.data).text()))
+    watchers.forEach((w) => w())
+  }
+  ws.onclose = (e) => {
+    closed = `CLOSED ${e.code} ${hide(e.reason)}`
+    watchers.forEach((w) => w())
+  }
+  ws.onerror = () => {}
+  const ready = await setup
+  return {
+    ready,
+    outcome: () => (ready ? 'OK, setupComplete' : closed || 'TIMEOUT (no setupComplete in 10s)'),
+    send: (realtimeInput) => ws.send(JSON.stringify({ realtimeInput })),
+    waitFor,
+    close: () => ws.close(),
+  }
+}
+
+async function turnTaking() {
+  const line = (label, msg) => console.log(`${label.padEnd(52)} ${msg}`)
+  const audio = (m) => m.serverContent?.modelTurn?.parts?.some((p) => p.inlineData)
+  const turnDone = (m) => m.serverContent?.turnComplete || m.serverContent?.interrupted
+  console.log(`Turn-taking on ${model}, v1alpha with an ephemeral token, as the app connects\n`)
+  try {
+    const free = await openSession({
+      automaticActivityDetection: { silenceDurationMs: 600, startOfSpeechSensitivity: 'START_SENSITIVITY_LOW' },
+    })
+    line('hands free: low start-of-speech sensitivity', free.outcome())
+    free.close()
+
+    const hold = await openSession({ automaticActivityDetection: { disabled: true } })
+    line('hold to talk: automatic activity detection off', hold.outcome())
+    if (hold.ready) {
+      hold.send({ text: 'Say hello in one short sentence.' })
+      const alone = await hold.waitFor(audio, 8000)
+      line('  text on its own gets an answer', alone ? 'yes' : 'no, it needs activity signals')
+      if (alone) await hold.waitFor(turnDone, 15000)
+
+      hold.send({ activityStart: {} })
+      hold.send({ text: 'Count slowly from one to thirty, one number per sentence.' })
+      hold.send({ activityEnd: {} })
+      const bracketed = await hold.waitFor(audio, 8000)
+      line('  text between activityStart and activityEnd', bracketed ? 'answered' : 'no answer')
+      if (bracketed) {
+        hold.send({ activityStart: {} })
+        const cut = await hold.waitFor((m) => m.serverContent?.interrupted, 5000)
+        line('  activityStart mid-answer interrupts it', cut ? 'yes, interrupted' : 'no interrupted (the answer may have finished first)')
+        hold.send({ activityEnd: {} })
+      }
+    }
+    hold.close()
+  } catch (e) {
+    line('turn-taking check', `FAILED ${e.message}`)
+  }
 }

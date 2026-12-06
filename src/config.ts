@@ -45,6 +45,16 @@ export const config = {
   // beginner may get cut off mid-sentence. Google suggests 500 to 800.
   vadSilenceMs: 600,
 
+  // Checked 6 Dec 2026 in @google/genai 3.6.1's types and Google's Live API capabilities guide:
+  // realtimeInputConfig.automaticActivityDetection takes startOfSpeechSensitivity (START_SENSITIVITY_LOW,
+  // the Gemini API's default is high) and disabled. With it disabled the client sends realtime input
+  // activityStart and activityEnd, and the default activityHandling, START_OF_ACTIVITY_INTERRUPTS, makes
+  // activityStart cut the tutor off. The guide lists both as supported on gemini-3.8-live, 3.1 flash live
+  // and 2.5 flash live; the 3.8 model page lists no exception. Not yet tried against the real model:
+  // `node scripts/check-live.mjs gemini-3.8-live turns` does.
+  // Hold to talk keeps sending this long after the button comes up, because people let go as their last word ends.
+  holdTailMs: 200,
+
   // Mic level (RMS, 0 to 1) that counts as "you are speaking", for latency timing.
   speechRmsThreshold: 0.02,
 

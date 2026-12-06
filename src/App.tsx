@@ -1,11 +1,11 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
+import { Check, ChevronDown, Hand, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
 import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
 import type { FluencyPlan } from '../shared/english'
 import { config } from './config'
 import { getFluencyPlan, getMe, getPlan, getTopics, putProfile, saveSession } from './api'
 import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
-import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
+import { Tutor, type AudioTap, type Line, type Status, type TurnTaking } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
 import { sessionOutbox } from './live/outbox'
 import type { LookedUp } from './live/record'
@@ -50,7 +50,7 @@ const ReviewSheet = lazy(() => import('./review/review-sheet'))
 /** Start never waits longer than this for a plan that's still loading; it uses the topic's core words, or nothing from earlier English sessions, instead. */
 const PLAN_WAIT_MS = 4000
 
-type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'paused' | 'error'
+type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'ready' | 'speaking' | 'paused' | 'error'
 
 const topicHint = 'Pick a topic below. Your tutor speaks first: answer in Mandarin, or in English if you get stuck.'
 
@@ -141,6 +141,12 @@ function MainScreen({
   const label = `${languageName[profile.targetLanguage]} · ${mode === 'topic' ? (topicLabel ?? 'Pick a topic') : setupLabel({ scenario, interview })}`
   const [model, setModel] = useState(config.model)
   const [voice, setVoice] = useState(() => config.defaultVoice[mode])
+  const [turnTaking, setTurnTaking] = useState<TurnTaking>(() =>
+    remembered('luter.turnTaking') === 'hold' ? 'hold' : 'hands-free',
+  )
+  const hold = turnTaking === 'hold'
+  // Hold to talk: the main button is down.
+  const [holding, setHolding] = useState(false)
   const [status, setStatus] = useState<Status>('idle')
   const [detail, setDetail] = useState('')
   const [speaking, setSpeaking] = useState(false)
@@ -256,8 +262,24 @@ function MainScreen({
     tutorRef.current?.setReading(selectedWord !== null)
   }, [selectedWord])
 
-  const phase: Phase = status === 'live' ? (paused ? 'paused' : speaking ? 'speaking' : 'listening') : status
+  // A dropped connection loses the press, so the button shouldn't look held when it comes back.
+  if (holding && status !== 'live') setHolding(false)
+  const phase: Phase =
+    status !== 'live'
+      ? status
+      : hold
+        ? holding
+          ? 'listening'
+          : speaking
+            ? 'speaking'
+            : 'ready'
+        : paused
+          ? 'paused'
+          : speaking
+            ? 'speaking'
+            : 'listening'
   const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
+  const holdable = hold && status === 'live'
 
   const cardCount = lines.filter((l) => l.feedback).length
   const canRate = running || rating
@@ -297,6 +319,11 @@ function MainScreen({
     remember('luter.interview', JSON.stringify(choice))
   }
 
+  function changeTurnTaking(value: TurnTaking) {
+    setTurnTaking(value)
+    remember('luter.turnTaking', value)
+  }
+
   function changePersonality(id: PersonalityChoice) {
     setPersonality(id)
     remember('luter.personality', id)
@@ -325,14 +352,30 @@ function MainScreen({
       plan,
       fluency,
       fluencyPlan,
+      turnTaking,
     })
   }
 
+  // Hold to talk is a gate by itself, so it has no pause; its button works by press and release instead.
   function mainAction() {
     if (!running) start()
+    else if (hold) return
     else if (paused) tutorRef.current?.resume()
+    else if (phase === 'speaking') tutorRef.current?.interrupt()
     else if (status === 'live') tutorRef.current?.pause()
   }
+
+  function press() {
+    setHolding(true)
+    tutorRef.current?.startTalking()
+  }
+
+  function release() {
+    setHolding(false)
+    tutorRef.current?.stopTalking()
+  }
+
+  const isHoldKey = (key: string) => key === ' ' || key === 'Enter'
 
   function report() {
     return [
@@ -342,6 +385,7 @@ function MainScreen({
       `Model: ${model}`,
       `Voice: ${voice}`,
       `VAD silence: ${config.vadSilenceMs}ms`,
+      `Turn-taking: ${hold ? 'hold to talk' : 'hands free'}`,
       `Latency: ${stats ? `${stats.count} turns, median ${stats.median}ms, best ${stats.min}ms, worst ${stats.max}ms, ${stats.underOneSecond}% under 1s` : 'none measured'}`,
       `All latencies: ${latencies.join(', ')}`,
       ...(mode === 'topic'
@@ -504,20 +548,48 @@ function MainScreen({
           role="status"
           className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
         >
-          {statusText(phase, detail, speaking)}
+          {statusText(phase, detail, speaking, hold)}
         </p>
         {/* Three columns keep the main button centred whether or not End is showing. */}
         <div className="mt-1 grid w-full max-w-xs grid-cols-[1fr_auto_1fr] items-center">
           <Button
             size="icon-lg"
-            variant={running && !paused ? 'secondary' : 'default'}
-            className="col-start-2 size-20 rounded-full shadow-sm [&_svg:not([class*='size-'])]:size-7"
-            aria-label={!running ? 'Start conversation' : paused ? 'Carry on talking' : 'Pause'}
+            variant={hold && running ? (holding ? 'default' : 'secondary') : running && !paused ? 'secondary' : 'default'}
+            className={`col-start-2 size-20 rounded-full shadow-sm select-none [-webkit-touch-callout:none] [&_svg:not([class*='size-'])]:size-7 ${holdable ? 'touch-none' : ''}`}
+            aria-label={mainLabel(phase, running, hold)}
             disabled={phase === 'connecting' || phase === 'reconnecting'}
             onClick={mainAction}
+            onPointerDown={
+              holdable
+                ? (e) => {
+                    if (e.button !== 0) return
+                    // Keeps the release coming here even if the thumb slides off the button.
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    press()
+                  }
+                : undefined
+            }
+            onPointerUp={holdable ? release : undefined}
+            onPointerCancel={holdable ? release : undefined}
+            onKeyDown={
+              holdable
+                ? (e) => {
+                    if (!isHoldKey(e.key)) return
+                    e.preventDefault()
+                    if (!e.repeat) press()
+                  }
+                : undefined
+            }
+            onKeyUp={holdable ? (e) => isHoldKey(e.key) && release() : undefined}
+            onBlur={holdable && holding ? release : undefined}
+            onContextMenu={holdable ? (e) => e.preventDefault() : undefined}
           >
             {phase === 'connecting' || phase === 'reconnecting' ? (
               <LoaderCircle className="animate-spin" />
+            ) : hold && running ? (
+              <Mic />
+            ) : phase === 'speaking' ? (
+              <Hand />
             ) : running && !paused ? (
               <Pause className="fill-current" />
             ) : (
@@ -563,6 +635,8 @@ function MainScreen({
         onModelChange={setModel}
         voice={voice}
         onVoiceChange={setVoice}
+        turnTaking={turnTaking}
+        onTurnTakingChange={changeTurnTaking}
         latencies={latencies}
         stats={stats}
         drift={mode === 'topic' ? drift : undefined}
@@ -733,18 +807,27 @@ function visualiserState(phase: Phase, speaking: boolean): AgentState | undefine
   return undefined
 }
 
-function statusText(phase: Phase, detail: string, speaking: boolean): string {
+function mainLabel(phase: Phase, running: boolean, hold: boolean): string {
+  if (!running) return 'Start conversation'
+  if (hold) return phase === 'listening' ? 'Talking, let go to send' : phase === 'speaking' ? 'Hold to interrupt and talk' : 'Hold to talk'
+  if (phase === 'paused') return 'Carry on talking'
+  return phase === 'speaking' ? 'Interrupt the tutor' : 'Pause'
+}
+
+function statusText(phase: Phase, detail: string, speaking: boolean, hold: boolean): string {
   switch (phase) {
     case 'idle':
-      return detail || 'Tap to start. Headphones help.'
+      return detail || (hold ? 'Tap to start, then hold the button to talk.' : 'Tap to start. Headphones help.')
     case 'connecting':
       return 'Connecting…'
     case 'reconnecting':
       return 'Reconnecting, hold on…'
     case 'listening':
-      return 'Your turn, just talk'
+      return hold ? 'Listening, let go to send' : 'Listening. Your turn, just talk'
+    case 'ready':
+      return 'Hold to talk'
     case 'speaking':
-      return 'Tutor is talking'
+      return hold ? 'Tutor speaking, hold to interrupt' : 'Tutor speaking, tap to interrupt'
     case 'paused':
       return speaking ? "Tutor is talking. It can't hear you while paused" : 'Paused. Take your time, tap the mic to carry on'
     case 'error':

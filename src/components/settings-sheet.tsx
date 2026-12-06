@@ -3,9 +3,21 @@ import { Check, LoaderCircle } from 'lucide-react'
 import type { Language, Profile, ProfileUpdate, TopicSummary } from '../../shared/api'
 import { config } from '@/config'
 import type { DriftSummary } from '@/live/drift'
+import type { TurnTaking } from '@/live/tutor'
 import { languageName, profileFor } from '@/profile'
 import { Button } from '@/components/ui/button'
 import { PracticeChoice } from '@/components/practice-choice'
+
+const TURN_TAKING: Record<TurnTaking, { label: string; hint: string }> = {
+  'hands-free': {
+    label: 'Hands free',
+    hint: "Just talk. The tutor can't hear you while it's speaking, so a noise won't cut it off; tap the button to interrupt.",
+  },
+  hold: {
+    label: 'Hold to talk',
+    hint: 'Hold the button while you talk and let go to send. Good for noisy places. Pressing while the tutor speaks interrupts it.',
+  },
+}
 
 export interface LatencyStats {
   count: number
@@ -27,6 +39,8 @@ interface SettingsSheetProps {
   onModelChange(model: string): void
   voice: string
   onVoiceChange(voice: string): void
+  turnTaking: TurnTaking
+  onTurnTakingChange(value: TurnTaking): void
   latencies: number[]
   stats: LatencyStats | null
   /** Topic mode only: how well the tutor stayed inside the words the learner knows. */
@@ -79,6 +93,22 @@ export function SettingsSheet(props: SettingsSheetProps) {
         <ProfileSection profile={props.profile} topics={props.topics} running={running} onSave={props.onSaveProfile} />
 
         <section className="space-y-3">
+          <div className="space-y-1.5">
+            <Field label="Talking">
+              <Select
+                value={props.turnTaking}
+                disabled={running}
+                onChange={(v) => props.onTurnTakingChange(v === 'hold' ? 'hold' : 'hands-free')}
+              >
+                {Object.entries(TURN_TAKING).map(([value, { label }]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <p className="text-sm text-muted-foreground">{TURN_TAKING[props.turnTaking].hint}</p>
+          </div>
           <Field label="Voice">
             <Select value={props.voice} disabled={running} onChange={props.onVoiceChange}>
               {config.voices.map((v) => (
