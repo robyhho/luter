@@ -1,5 +1,6 @@
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai'
 import type { Language, Mode, SessionPlan, Verdict } from '../../shared/api'
+import type { FluencyPlan } from '../../shared/english'
 import type { FeedbackCard } from '../../shared/feedback'
 import { fetchLiveToken, reviewTurn, saveSession, translate } from '../api'
 import { config } from '../config'
@@ -53,6 +54,8 @@ export interface StartOptions {
   plan?: Promise<SessionPlan | null>
   /** Fluency mode: the scenario, and the interview when that's the scenario. */
   fluency?: FluencySetup
+  /** Fluency mode outside interviews: items from earlier sessions, fetched ahead. Resolves to null if they couldn't be. */
+  fluencyPlan?: Promise<FluencyPlan | null>
 }
 
 export interface TutorEvents {
@@ -230,7 +233,14 @@ export class Tutor {
         conv.drift = new DriftWatch(driftVocabulary(plan, opts.topic))
       }
       if (opts.fluency) this.events.log(`scenario ${opts.fluency.scenario}, ${opts.fluency.personality} tutor`)
-      const scene = opts.mode === 'fluency' ? await fluencyScene(opts.fluency) : undefined
+      const resurface = opts.mode === 'fluency' && opts.fluency?.scenario !== 'interview'
+      const items = (resurface && (await opts.fluencyPlan)?.items) || []
+      if (ended()) return
+      if (items.length) {
+        conv.record.resurfaced = items.map((i) => i.id)
+        this.events.log(`bringing back: ${items.map((i) => i.text).join(', ')}`)
+      }
+      const scene = opts.mode === 'fluency' ? await fluencyScene(opts.fluency, items) : undefined
       if (ended()) return
       conv.interview = scene?.review
       this.prompt = sessionPrompt(opts.mode, opts.topic, plan, scene)

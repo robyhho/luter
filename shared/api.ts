@@ -88,6 +88,8 @@ export interface SessionSave {
   lookups: { word: string; kind: 'tap' | 'explain'; at: string; pinyin?: string; gloss?: string }[]
   /** Fluency mode only. */
   cards?: SavedCard[]
+  /** Fluency mode: ids of the tracked items this session's prompt carried. */
+  resurfaced?: number[]
 }
 
 /** saved is false when this id was already saved. */

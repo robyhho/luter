@@ -170,3 +170,31 @@ describe('topicById', () => {
     expect(topicById('basics')).toBe(topics[0])
   })
 })
+
+describe('fluencyScene with items from earlier sessions', () => {
+  const setup = (scenario: (typeof SCENARIOS)[number]['id']) => ({ scenario, interview: defaultInterview, personality: 'normal' as const })
+  const items = [
+    { id: 1, kind: 'word' as const, text: 'ballpark', said: null },
+    { id: 2, kind: 'phrase' as const, text: 'I went to', said: 'I have went to' },
+    { id: 3, kind: 'idiom' as const, text: 'with a fine-tooth comb', said: null },
+  ]
+
+  it('asks the tutor to work them back in naturally, without quizzing', async () => {
+    const { system } = await fluencyScene(setup('small-talk'), items)
+    expect(system).toContain('"ballpark"')
+    expect(system).toContain('"I have went to"')
+    expect(system).toContain('"I went to"')
+    expect(system).toContain('"with a fine-tooth comb"')
+    expect(system).toMatch(/naturally/)
+    expect(system).toMatch(/never quiz/i)
+  })
+
+  it('leaves interviews as they are', async () => {
+    const a = await fluencyScene(setup('interview'), items)
+    expect(a.system).not.toContain('ballpark')
+  })
+
+  it('adds nothing when there are no items', async () => {
+    expect((await fluencyScene(setup('meeting'), [])).system).toBe((await fluencyScene(setup('meeting'))).system)
+  })
+})

@@ -5,6 +5,7 @@ import { reviewTurn, saveSession, translate } from '../api'
 import { startMic } from '../audio/mic'
 import { sessionPrompt } from '../prompts'
 import { defaultInterview, type ScenarioId } from '../scenarios'
+import type { FluencyPlan } from '../../shared/english'
 import { sessionOutbox } from './outbox'
 import { Tutor, type Line, type TutorEvents } from './tutor'
 
@@ -318,9 +319,10 @@ describe('Tutor saving', () => {
 describe('Tutor feedback cards', () => {
   const card = { said: 'I have went', better: 'I went', reason: '过去的事用一般过去时。' }
 
-  async function fluency(scenario: ScenarioId = 'small-talk'): Promise<Tutor> {
+  async function fluency(scenario: ScenarioId = 'small-talk', fluencyPlan?: Promise<FluencyPlan | null>): Promise<Tutor> {
     const tutor = new Tutor(events)
     await tutor.start({
+      fluencyPlan,
       mode: 'fluency',
       topic: '',
       model: 'm',
@@ -400,6 +402,24 @@ describe('Tutor feedback cards', () => {
     const tutor = await fluency('interview')
     tutor.stop()
     expect(ended).toEqual([])
+  })
+
+  it('works items from earlier sessions into the prompt and saves which ones it carried', async () => {
+    const items = [{ id: 7, kind: 'word' as const, text: 'ballpark', said: null }]
+    const tutor = await fluency('small-talk', Promise.resolve({ items }))
+    await exchange()
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(vi.mocked(saveSession).mock.calls[0][0].resurfaced).toEqual([7])
+  })
+
+  it("doesn't resurface anything in an interview", async () => {
+    const items = [{ id: 7, kind: 'word' as const, text: 'ballpark', said: null }]
+    const tutor = await fluency('interview', Promise.resolve({ items }))
+    await exchange()
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(vi.mocked(saveSession).mock.calls[0][0].resurfaced).toBeUndefined()
   })
 
   it('saves without waiting when there are no cards', async () => {

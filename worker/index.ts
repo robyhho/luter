@@ -2,7 +2,7 @@ import { findOrCreateUser, identify, type UserRow } from './access'
 import type { Env } from './env'
 import { feedback, mintToken, translate } from './gemini'
 import { HttpError, assertSameOrigin, json } from './http'
-import { getPlan } from './plan'
+import { getFluencyPlan, getPlan } from './plan'
 import { getMe, getTopics, putProfile } from './profile'
 import { reviewInterview } from './review'
 import { saveSession } from './sessions'
@@ -25,6 +25,7 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   '/api/profile': { PUT: async ({ env, user, request }) => putProfile(env.DB, await user(), request) },
   '/api/topics': { GET: async ({ env, user }) => getTopics(env.DB, await user()) },
   '/api/plan': { GET: async ({ env, user, url }) => getPlan(env.DB, await user(), url) },
+  '/api/fluency-plan': { GET: async ({ env, user }) => getFluencyPlan(env.DB, await user()) },
   '/api/sessions': { POST: async ({ env, user, request }) => saveSession(env.DB, await user(), request) },
   '/api/review': { POST: async ({ env, user, request }) => reviewInterview(env, await user(), request) },
 }

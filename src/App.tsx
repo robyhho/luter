@@ -1,8 +1,9 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
 import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
+import type { FluencyPlan } from '../shared/english'
 import { config } from './config'
-import { getMe, getPlan, getTopics, putProfile, saveSession } from './api'
+import { getFluencyPlan, getMe, getPlan, getTopics, putProfile, saveSession } from './api'
 import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
 import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
@@ -46,7 +47,7 @@ const FeedbackCard = lazy(() => import('./feedback/feedback-card'))
 const FeedbackSheet = lazy(() => import('./feedback/feedback-sheet'))
 const ReviewSheet = lazy(() => import('./review/review-sheet'))
 
-/** Start never waits longer than this for a plan that's still loading; it uses the topic's core words instead. */
+/** Start never waits longer than this for a plan that's still loading; it uses the topic's core words, or nothing from earlier English sessions, instead. */
 const PLAN_WAIT_MS = 4000
 
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'paused' | 'error'
@@ -157,6 +158,7 @@ function MainScreen({
   const [drift, setDrift] = useState<DriftSummary>(() => summariseDrift([], 0))
   const [planVersion, setPlanVersion] = useState(0)
   const planRef = useRef<{ topic: string; plan: Promise<SessionPlan | null> } | null>(null)
+  const fluencyPlanRef = useRef<Promise<FluencyPlan | null> | null>(null)
   const lookedUpRef = useRef<{ word: string; words: LookedUp[] } | null>(null)
   const tutorRef = useRef<Tutor | null>(null)
   const Text = mode === 'fluency' ? EnglishLine : LineText
@@ -164,6 +166,7 @@ function MainScreen({
   // The learner's vocabulary or topics changed, so the plan fetched before is out of date.
   const refreshPlan = useCallback(() => {
     planRef.current = null
+    fluencyPlanRef.current = null
     setPlanVersion((v) => v + 1)
   }, [])
 
@@ -196,6 +199,7 @@ function MainScreen({
   // Fetched ahead of time so pressing Start isn't slowed down by it.
   useEffect(() => {
     if (mode === 'topic' && topic) currentPlan(topic)
+    if (mode === 'fluency') currentFluencyPlan()
   }, [mode, topic, planVersion])
 
   // Sessions that couldn't be saved yet, or were cut off when the app closed: retried at launch, back in the
@@ -224,6 +228,24 @@ function MainScreen({
     })
     planRef.current = { topic: id, plan }
     return plan
+  }
+
+  function currentFluencyPlan(): Promise<FluencyPlan | null> {
+    if (fluencyPlanRef.current) return fluencyPlanRef.current
+    const plan = getFluencyPlan().catch((err) => {
+      console.warn('[luter] fluency plan', err)
+      if (fluencyPlanRef.current === plan) fluencyPlanRef.current = null // so the next Start tries again
+      return null
+    })
+    fluencyPlanRef.current = plan
+    return plan
+  }
+
+  /** A plan fetched before the last session's save finished doesn't know what that session taught. */
+  function freshPlan<T>(fetch: () => Promise<T | null>): Promise<T | null> {
+    const saving = tutorRef.current?.pendingSave
+    const fetched = saving ? saving.then(fetch, fetch) : fetch()
+    return Promise.race([fetched, new Promise<null>((resolve) => setTimeout(() => resolve(null), PLAN_WAIT_MS))])
   }
 
   useEffect(() => {
@@ -291,14 +313,8 @@ function MainScreen({
     setPlayedAs(mode === 'fluency' ? fluency.personality : null)
     setLatencies([])
     setLog([])
-    let plan: Promise<SessionPlan | null> | undefined
-    if (mode === 'topic' && topic) {
-      const current = () => currentPlan(topic)
-      // A plan fetched before the last session's save finished doesn't know what that session taught.
-      const saving = tutorRef.current?.pendingSave
-      const fetched = saving ? saving.then(current, current) : current()
-      plan = Promise.race([fetched, new Promise<null>((resolve) => setTimeout(() => resolve(null), PLAN_WAIT_MS))])
-    }
+    const plan = mode === 'topic' && topic ? freshPlan(() => currentPlan(topic)) : undefined
+    const fluencyPlan = mode === 'fluency' && scenario !== 'interview' ? freshPlan(currentFluencyPlan) : undefined
     void tutorRef.current?.start({
       mode,
       topic: topic ?? '',
@@ -308,6 +324,7 @@ function MainScreen({
       support: profile.supportLanguage,
       plan,
       fluency,
+      fluencyPlan,
     })
   }
 

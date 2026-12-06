@@ -1,4 +1,5 @@
 import type { Mode, PlanWord, SessionPlan } from '../shared/api'
+import type { ResurfaceItem } from '../shared/english'
 import { topics as allTopics, type Topic } from '../shared/topics'
 import type { ReviewBrief } from './interview'
 import type { FluencySetup, Personality, ScenarioId } from './scenarios'
@@ -171,12 +172,31 @@ const personalities: Record<Exclude<Personality, 'normal'>, { general: string; i
   },
 }
 
+// The text is the learner's own, from earlier sessions, so it's quoted on one line rather than trusted as prose.
+const quote = (text: string) => `"${text.replace(/\s+/g, ' ').replaceAll('"', "'").trim()}"`
+
+const describeItem = (item: ResurfaceItem) =>
+  item.kind === 'word'
+    ? `- ${quote(item.text)}, a word they looked up`
+    : item.kind === 'idiom'
+      ? `- ${quote(item.text)}, an expression they've learned`
+      : `- ${quote(item.text)}, the natural way to say what they said as ${quote(item.said ?? '')}`
+
+/** Words and phrases from earlier sessions. Interviews stay as they are: the interviewer has a script to follow. */
+function resurfaceSection(items: ResurfaceItem[]): string {
+  return `Things they looked up or were corrected on in earlier sessions:
+${items.map(describeItem).join('\n')}
+- Work two or three of these into the conversation where they fit naturally: use them yourself, or steer the conversation so they have a reason to use them.
+- Never quiz them, list them, or mention that they've come up before. If one doesn't fit, leave it out.`
+}
+
 /** The interview question banks load only when an interview starts, to keep the first load small. */
-export async function fluencyScene(setup: FluencySetup | undefined): Promise<Scene> {
+export async function fluencyScene(setup: FluencySetup | undefined, items: ResurfaceItem[] = []): Promise<Scene> {
   if (!setup) return scenes['small-talk']
   const { scenario } = setup
   const interview = scenario === 'interview'
-  const scene = scenario === 'interview' ? (await import('./interview')).interviewPrompt(setup.interview) : scenes[scenario]
+  const base = scenario === 'interview' ? (await import('./interview')).interviewPrompt(setup.interview) : scenes[scenario]
+  const scene = !interview && items.length ? { ...base, system: `${base.system}\n\n${resurfaceSection(items)}` } : base
   if (setup.personality === 'normal') return scene
   const notes = personalities[setup.personality]
   return { ...scene, system: `${scene.system}\n\n${interview ? notes.interview : notes.general}` }

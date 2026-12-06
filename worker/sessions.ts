@@ -9,6 +9,7 @@ import {
   MODES,
   type SavedCard,
 } from '../shared/api'
+import { MAX_SESSION_RESURFACED, trackedItems } from '../shared/english'
 import { MAX_CARD_REASON, MAX_CARD_TEXT, MAX_IDIOM, MAX_IDIOM_MEANING } from '../shared/feedback'
 import { applyEvidence, gatherEvidence, makeLexicon, type WordProgress, type WordState } from '../shared/vocab'
 import type { UserRow } from './access'
@@ -89,7 +90,11 @@ function parseSave(body: Record<string, unknown>) {
       ...(c.verdict === undefined || c.verdict === null ? {} : { verdict: oneOf(c.verdict, ['agree', 'disagree'] as const, `cards[${i}].verdict`) }),
     }
   })
-  return { id, mode, topicId, targetWordIds, startedAt, endedAt, turns, lookups, cards }
+  const resurfaced = list(body.resurfaced ?? [], 'resurfaced', MAX_SESSION_RESURFACED).map((v, i) => {
+    if (!Number.isSafeInteger(v) || (v as number) < 1) bad(`resurfaced[${i}] must be a positive integer`)
+    return v as number
+  })
+  return { id, mode, topicId, targetWordIds, startedAt, endedAt, turns, lookups, cards, resurfaced }
 }
 
 interface ProgressRow {
@@ -141,6 +146,8 @@ export async function saveSession(db: D1Database, user: UserRow, request: Reques
         )
         .bind(s.id, JSON.stringify(s.cards)),
     )
+
+  if (s.mode === 'fluency') statements.push(...englishStatements(db, user, s))
 
   if (words) statements.push(...(await vocabularyStatements(db, user, s, words.results as { id: number; text: string }[])))
 
@@ -250,6 +257,38 @@ async function vocabularyStatements(
              used_count = excluded.used_count, lookup_count = excluded.lookup_count`,
         )
         .bind(user.id, JSON.stringify(updates)),
+    )
+  return out
+}
+
+/**
+ * Marks the items this session's prompt carried, then adds what it looked up or corrected. An item that comes
+ * up again goes back to the front of the queue, even if it was just resurfaced: it hasn't stuck yet.
+ */
+function englishStatements(db: D1Database, user: UserRow, s: ReturnType<typeof parseSave>): D1PreparedStatement[] {
+  const out: D1PreparedStatement[] = []
+  if (s.resurfaced.length)
+    out.push(
+      db
+        .prepare(
+          `UPDATE english_items SET resurfaced_at = ?1, resurfaced_count = resurfaced_count + 1
+           WHERE user_id = ?2 AND id IN (SELECT value FROM json_each(?3))`,
+        )
+        .bind(s.endedAt, user.id, JSON.stringify(s.resurfaced)),
+    )
+  const items = trackedItems(s.lookups, s.cards)
+  if (items.length)
+    out.push(
+      db
+        .prepare(
+          `INSERT INTO english_items (user_id, kind, text, said, meaning, first_at, last_at)
+           SELECT ?1, value ->> '$.kind', value ->> '$.text', value ->> '$.said', value ->> '$.meaning', ?2, ?2
+           FROM json_each(?3) WHERE true
+           ON CONFLICT(user_id, kind, text) DO UPDATE SET said = coalesce(excluded.said, said),
+             meaning = coalesce(excluded.meaning, meaning), last_at = excluded.last_at, times = times + 1,
+             resurfaced_at = NULL`,
+        )
+        .bind(user.id, s.endedAt, JSON.stringify(items)),
     )
   return out
 }

@@ -10,6 +10,7 @@ import type {
   TranslateRequest,
   TranslateResponse,
 } from '../shared/api'
+import type { FluencyPlan } from '../shared/english'
 import type { FeedbackRequest, FeedbackResponse } from '../shared/feedback'
 import type { InterviewReview, ReviewRequest } from '../shared/review'
 
@@ -67,6 +68,8 @@ export const putProfile = (update: ProfileUpdate) => request<Me>('/api/profile',
 export const getTopics = () => request<TopicSummary[]>('/api/topics')
 
 export const getPlan = (topicId: string) => request<SessionPlan>(`/api/plan?topic=${encodeURIComponent(topicId)}`)
+
+export const getFluencyPlan = () => request<FluencyPlan>('/api/fluency-plan')
 
 export const saveSession = (session: SessionSave) => request<SessionSaved>('/api/sessions', send('POST', session))
 

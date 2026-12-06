@@ -19,6 +19,8 @@ export interface SessionRecord {
   targetWordIds: number[]
   startedAt: string
   lookups: SessionSave['lookups']
+  /** Fluency mode: ids of the items from earlier sessions this conversation's prompt carried. */
+  resurfaced?: number[]
 }
 
 /** A word the learner looked up, with what the dictionary said about it when it had an entry. */

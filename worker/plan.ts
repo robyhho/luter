@@ -1,4 +1,5 @@
 import type { PlanWord, SessionPlan } from '../shared/api'
+import { MAX_RESURFACE, type FluencyPlan, type ResurfaceItem } from '../shared/english'
 import { BASICS_TOPIC_ID } from '../shared/topics'
 import { effectiveStrength, pickNewWords, pickReviewWords, type TopicWordSet, type WordState } from '../shared/vocab'
 import type { UserRow } from './access'
@@ -100,4 +101,16 @@ export async function getPlan(db: D1Database, user: UserRow, url: URL): Promise<
     newWords,
     ...(stretch ? { stretchTopic: stretch } : {}),
   } satisfies SessionPlan)
+}
+
+/** GET /api/fluency-plan: a few things from earlier sessions to work back in, least recently resurfaced first. */
+export async function getFluencyPlan(db: D1Database, user: UserRow): Promise<Response> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, kind, text, said FROM english_items WHERE user_id = ?
+       ORDER BY resurfaced_at IS NOT NULL, resurfaced_at, last_at DESC LIMIT ?`,
+    )
+    .bind(user.id, MAX_RESURFACE)
+    .all<ResurfaceItem>()
+  return json({ items: results } satisfies FluencyPlan)
 }
