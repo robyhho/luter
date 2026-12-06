@@ -2,7 +2,8 @@ import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@go
 import type { Language, Mode, SessionPlan } from '../../shared/api'
 import { fetchLiveToken, saveSession, translate } from '../api'
 import { config } from '../config'
-import { sessionPrompt, type SessionPrompt } from '../prompts'
+import { fluencyScene, sessionPrompt, type SessionPrompt } from '../prompts'
+import type { FluencySetup } from '../scenarios'
 import { bytesToBase64 } from '../audio/base64'
 import { startMic, type Mic, type MicChunk } from '../audio/mic'
 import { PcmPlayer } from '../audio/player'
@@ -43,6 +44,8 @@ export interface StartOptions {
   support: Language
   /** Topic mode: the plan fetched ahead of time. Resolves to null if it couldn't be fetched. */
   plan?: Promise<SessionPlan | null>
+  /** Fluency mode: the scenario, and the interview when that's the scenario. */
+  fluency?: FluencySetup
 }
 
 export interface TutorEvents {
@@ -195,7 +198,10 @@ export class Tutor {
         conv.record.targetWordIds = plan?.newWords.map((w) => w.id) ?? []
         conv.drift = new DriftWatch(driftVocabulary(plan, opts.topic))
       }
-      this.prompt = sessionPrompt(opts.mode, opts.topic, plan)
+      if (opts.fluency) this.events.log(`scenario ${opts.fluency.scenario}, ${opts.fluency.personality} tutor`)
+      const scene = opts.mode === 'fluency' ? await fluencyScene(opts.fluency) : undefined
+      if (ended()) return
+      this.prompt = sessionPrompt(opts.mode, opts.topic, plan, scene)
       this.kickoff = this.prompt.kickoff
       await this.connect(token)
     } catch (err) {

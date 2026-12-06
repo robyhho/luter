@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionPlan } from '../shared/api'
 import { topics as allTopics } from '../shared/topics'
-import { sessionPrompt, topicById, topics } from './prompts'
+import { fluencyScene, sessionPrompt, topicById, topics } from './prompts'
+import { SCENARIOS, defaultInterview } from './scenarios'
 
 const plan: SessionPlan = {
   topic: { id: 'food', label: 'Ordering food' },
@@ -112,6 +113,46 @@ describe('sessionPrompt', () => {
 
   it('ignores the topic and plan in fluency mode', () => {
     expect(sessionPrompt('fluency', 'food', plan).system).toBe(sessionPrompt('fluency', 'family', null).system)
+  })
+
+  it('gives every fluency scenario its own scene and opening', async () => {
+    const prompts = await Promise.all(
+      SCENARIOS.map(async (sc) => sessionPrompt('fluency', '', null, await fluencyScene({ scenario: sc.id, interview: defaultInterview, personality: 'normal' }))),
+    )
+    expect(new Set(prompts.map((p) => p.system)).size).toBe(SCENARIOS.length)
+    expect(new Set(prompts.map((p) => p.kickoff)).size).toBe(SCENARIOS.length)
+    for (const p of prompts) expect(p.system).toMatch(/British English/)
+  })
+
+  it('starts fluency mode with small talk when no scenario is given', async () => {
+    const smallTalk = await fluencyScene({ scenario: 'small-talk', interview: defaultInterview, personality: 'normal' })
+    expect(await fluencyScene(undefined)).toBe(smallTalk)
+    expect(sessionPrompt('fluency', '', null).system).toBe(smallTalk.system)
+  })
+
+  it('runs the interview scenario as an interview for the chosen role', async () => {
+    const scene = await fluencyScene({
+      scenario: 'interview',
+      interview: { role: 'data-analyst', level: 'junior', jobDescription: '' },
+      personality: 'normal',
+    })
+    expect(sessionPrompt('fluency', '', null, scene).system).toMatch(/junior data analyst/i)
+  })
+
+  it('plays the chosen personality in every scenario, with an interviewer version for interviews', async () => {
+    const scene = (scenario: (typeof SCENARIOS)[number]['id'], personality: 'introvert' | 'normal' | 'extravert') =>
+      fluencyScene({ scenario, interview: defaultInterview, personality })
+    const normal = await scene('meeting', 'normal')
+    const introvert = await scene('meeting', 'introvert')
+    const extravert = await scene('meeting', 'extravert')
+    expect(introvert.system.startsWith(normal.system)).toBe(true)
+    expect(introvert.system).toMatch(/you are an introvert/i)
+    expect(extravert.system).toMatch(/you are an extravert/i)
+    expect(normal.system).not.toMatch(/your personality/i)
+    expect(introvert.kickoff).toBe(normal.kickoff)
+    expect((await scene('interview', 'introvert')).system).toMatch(/introverted interviewer/i)
+    expect((await scene('interview', 'extravert')).system).toMatch(/extraverted interviewer/i)
+    expect((await scene('interview', 'normal')).system).not.toMatch(/your personality/i)
   })
 })
 

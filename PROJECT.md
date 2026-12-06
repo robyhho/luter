@@ -2,7 +2,7 @@
 
 Luter (short for "lang tutor") is a voice conversation language app. This file is the single source of truth for what we are building and why. Phases live in [PLAN.md](PLAN.md).
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 ## What it is
 
@@ -48,6 +48,9 @@ Two users, each with their own profile.
 | 23 | Translations come from `gemini-flash-lite-latest` through the Worker's `/api/translate` | The cheapest text model, and the alias survives model renames. The key stays in the Worker. Added 2026-12-05 |
 | 24 | Sessions are saved once, by a browser-made id, through a localStorage outbox that retries until the server answers. A final save always replaces a partial one written when the app went to the background | iOS can kill a home screen app in the background with no warning, and a phone can be offline when a session ends. Added 2026-12-05 |
 | 25 | One session moves a word up at most one state, so "known" needs evidence from at least two sessions. Words added from a lookup never carry user-typed pinyin or glosses into a prompt | Parroting a new word three times isn't knowing it. The two users share one word table. Added 2026-12-05 |
+| 26 | Fluency mode is scenario based: small talk, interview, work meeting, phone call and disagreeing politely, picked from chips above the main button. Interview opens a sheet for the level (junior, mid-level, senior) and the role: one of five insight and analytics roles, or a pasted job description. Each built-in role has a question bank built from real UK job adverts (`src/interview-roles.ts`, sources in `research/interview-roles.md`), and the app draws six questions per session to suit the level | The roles match the learner's job search. Drawing the questions in code makes every session different, which a prompt asking the model to vary does not reliably do. Added 2026-12-06 |
+| 27 | A pasted job description stays on the device (localStorage), goes only into the Live session's system prompt, wrapped as information rather than instructions, and is never saved to D1. Capped at 12,000 characters, and at least 200 to be used | It may name an employer the learner is applying to, and the server has no use for it. Added 2026-12-06 |
+| 28 | The English tutor has a personality switch: introvert, normal, extravert or random, for every scenario including interviews. It adds a personality section at the end of the scene's prompt that overrides tone, pace and turn length but not the scenario's steps. Random is settled in the browser when the session starts | Real colleagues and interviewers aren't all chatty. A quiet one makes the learner carry the conversation, a talkative one makes them hold their ground. Settling random at start keeps one person across a reconnect. Added 2026-12-06 |
 
 ## Stack
 
@@ -76,7 +79,8 @@ Two users, each with their own profile.
 
 ### Fluency mode (English learner)
 
-- **Conversation:** natural speed, UK voice, no word limits, scenario based (meetings, small talk, calls).
+- **Conversation:** natural speed, UK voice, no word limits, scenario based (small talk, interviews, meetings, phone calls, disagreeing politely).
+- **Interviews:** a mock interview for one of five roles or a pasted job description, at junior, mid-level or senior level. Feedback on request at the end.
 - **Feedback cards:** after each learner turn, a background model suggests a more natural phrasing, explained in Mandarin. It never interrupts.
 - **Tracking:** only words and idioms that were looked up or corrected, resurfaced in later sessions.
 

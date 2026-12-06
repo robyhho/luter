@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
-import type { Me, Mode, Profile, ProfileUpdate, SessionPlan, TopicSummary } from '../shared/api'
+import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary } from '../shared/api'
 import { config } from './config'
 import { getMe, getPlan, getTopics, putProfile, saveSession } from './api'
 import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
@@ -18,6 +18,24 @@ import {
 } from '@/components/ui/conversation'
 import { Message, MessageAvatar, MessageContent } from '@/components/ui/message'
 import { SettingsSheet, type LatencyStats } from '@/components/settings-sheet'
+import { InterviewSheet } from '@/components/interview-sheet'
+import {
+  PERSONALITIES,
+  SCENARIOS,
+  levelLabel,
+  normaliseInterview,
+  parseInterview,
+  personalityById,
+  resolvePersonality,
+  roleLabel,
+  scenarioById,
+  setupLabel,
+  type FluencySetup,
+  type InterviewChoice,
+  type Personality,
+  type PersonalityChoice,
+  type ScenarioId,
+} from './scenarios'
 
 const LineText = lazy(() => import('./transcript/line-text'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
@@ -28,10 +46,7 @@ const PLAN_WAIT_MS = 4000
 
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'paused' | 'error'
 
-const firstTimeHint: Record<Mode, string> = {
-  topic: 'Pick a topic below. Your tutor speaks first: answer in Mandarin, or in English if you get stuck.',
-  fluency: 'Your tutor says hello first. Chat the way you would with a friend.',
-}
+const topicHint = 'Pick a topic below. Your tutor speaks first: answer in Mandarin, or in English if you get stuck.'
 
 export function App() {
   const [cache] = useState(cachedProfile)
@@ -111,7 +126,13 @@ function MainScreen({
   const [lastTopic, setLastTopic] = useState(() => remembered('luter.topic'))
   const topic = defaultTopic(ordered, lastTopic)
   const topicLabel = ordered.find((t) => t.id === topic)?.label
-  const label = `${languageName[profile.targetLanguage]} · ${mode === 'topic' ? (topicLabel ?? 'Pick a topic') : 'Casual chat'}`
+  const [scenario, setScenario] = useState<ScenarioId>(() => scenarioById(remembered('luter.scenario')).id)
+  const [interview, setInterview] = useState<InterviewChoice>(() => parseInterview(remembered('luter.interview')))
+  const [interviewOpen, setInterviewOpen] = useState(false)
+  const [personality, setPersonality] = useState<PersonalityChoice>(() => personalityById(remembered('luter.personality')))
+  // What Random settled on for the last session, for the session report.
+  const [playedAs, setPlayedAs] = useState<Personality | null>(null)
+  const label = `${languageName[profile.targetLanguage]} · ${mode === 'topic' ? (topicLabel ?? 'Pick a topic') : setupLabel({ scenario, interview })}`
   const [model, setModel] = useState(config.model)
   const [voice, setVoice] = useState(() => config.defaultVoice[mode])
   const [status, setStatus] = useState<Status>('idle')
@@ -219,7 +240,30 @@ function MainScreen({
     remember('luter.topic', id)
   }
 
+  function changeScenario(id: ScenarioId) {
+    setScenario(id)
+    remember('luter.scenario', id)
+    if (id === 'interview') setInterviewOpen(true)
+  }
+
+  function changeInterview(choice: InterviewChoice) {
+    setInterview(choice)
+    remember('luter.interview', JSON.stringify(choice))
+  }
+
+  function changePersonality(id: PersonalityChoice) {
+    setPersonality(id)
+    remember('luter.personality', id)
+  }
+
+  function closeInterview() {
+    setInterviewOpen(false)
+    changeInterview(normaliseInterview(interview))
+  }
+
   function start() {
+    const fluency: FluencySetup = { scenario, interview, personality: resolvePersonality(personality) }
+    setPlayedAs(mode === 'fluency' ? fluency.personality : null)
     setLatencies([])
     setLog([])
     let plan: Promise<SessionPlan | null> | undefined
@@ -238,6 +282,7 @@ function MainScreen({
       target: profile.targetLanguage,
       support: profile.supportLanguage,
       plan,
+      fluency,
     })
   }
 
@@ -251,6 +296,7 @@ function MainScreen({
     return [
       `Luter phase 0 session, ${new Date().toISOString()}`,
       `Practising: ${label}`,
+      ...(playedAs ? [`Tutor personality: ${playedAs}${personality === 'random' ? ' (random)' : ''}`] : []),
       `Model: ${model}`,
       `Voice: ${voice}`,
       `VAD silence: ${config.vadSilenceMs}ms`,
@@ -304,7 +350,9 @@ function MainScreen({
                 <h2 className="text-lg font-semibold">
                   {phase === 'connecting' ? 'Getting your tutor…' : 'Ready when you are'}
                 </h2>
-                <p className="text-sm text-muted-foreground">{firstTimeHint[mode]}</p>
+                <p className="text-sm text-muted-foreground">
+                  {mode === 'topic' ? topicHint : scenarioById(scenario).hint}
+                </p>
               </div>
             </ConversationEmptyState>
           ) : (
@@ -335,6 +383,17 @@ function MainScreen({
       <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
         {mode === 'topic' && !running && !selectedWord && (
           <TopicPicker topics={ordered} value={topic} onChange={changeTopic} />
+        )}
+        {mode === 'fluency' && !running && !selectedWord && (
+          <ScenarioPicker
+            value={scenario}
+            interview={interview}
+            onChange={changeScenario}
+            onEditInterview={() => setInterviewOpen(true)}
+          />
+        )}
+        {mode === 'fluency' && !running && !selectedWord && (
+          <PersonalityPicker value={personality} onChange={changePersonality} />
         )}
         {selectedWord && (
           <Suspense fallback={null}>
@@ -401,6 +460,8 @@ function MainScreen({
           )}
         </div>
       </footer>
+
+      <InterviewSheet open={interviewOpen} value={interview} onChange={changeInterview} onClose={closeInterview} />
 
       <SettingsSheet
         open={settingsOpen}
@@ -487,6 +548,74 @@ function TopicPicker({
           <ChevronDown className="size-4" aria-hidden />
         </button>
       )}
+    </div>
+  )
+}
+
+function ScenarioPicker({
+  value,
+  interview,
+  onChange,
+  onEditInterview,
+}: {
+  value: ScenarioId
+  interview: InterviewChoice
+  onChange(id: ScenarioId): void
+  onEditInterview(): void
+}) {
+  return (
+    <div className="flex max-h-[30dvh] max-w-sm flex-col items-center gap-2 overflow-y-auto pb-1">
+      <div role="radiogroup" aria-label="Scenario" className="flex flex-wrap justify-center gap-2">
+        {SCENARIOS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="radio"
+            aria-checked={s.id === value}
+            onClick={() => onChange(s.id)}
+            className="h-10 rounded-full border px-3.5 text-sm transition-colors aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {value === 'interview' && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={onEditInterview}
+          className="flex h-10 max-w-full items-center gap-1.5 rounded-full bg-muted px-3.5 text-sm"
+        >
+          <span className="truncate">
+            {roleLabel(interview)}, {levelLabel(interview.level).toLowerCase()}
+          </span>
+          <span className="shrink-0 font-medium underline underline-offset-4">Change</span>
+        </button>
+      )}
+    </div>
+  )
+}
+
+function PersonalityPicker({ value, onChange }: { value: PersonalityChoice; onChange(id: PersonalityChoice): void }) {
+  return (
+    <div className="flex w-full max-w-sm flex-col items-center gap-1.5">
+      <p id="personality-label" className="text-xs text-muted-foreground">
+        Your tutor's personality
+      </p>
+      <div role="radiogroup" aria-labelledby="personality-label" className="grid w-full grid-cols-4 rounded-full bg-muted p-1">
+        {PERSONALITIES.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={p.id === value}
+            onClick={() => onChange(p.id)}
+            className="h-9 rounded-full text-sm text-muted-foreground transition-colors aria-checked:bg-background aria-checked:font-medium aria-checked:text-foreground aria-checked:shadow-sm"
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
