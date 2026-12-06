@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import type { Language } from '../../shared/api'
 import type { LookedUp } from '@/live/record'
-import { lookedUp, lookup, readable, tidyMeaning, type Lookup } from './cedict'
 
 export interface WordCardProps {
   word: string
+  /** Which dictionary: CC-CEDICT for Chinese, ECDICT for English. */
+  language: Language
   /** False while no conversation is live: the tutor can't be asked. */
   canExplain: boolean
   /** Once per word shown, with what the dictionary had, or just the word if it couldn't be loaded. */
@@ -16,18 +18,53 @@ export interface WordCardProps {
 
 const MAX_READINGS = 3
 const MAX_MEANINGS = 4
+const MAX_ENGLISH_ENTRIES = 2
+
+/** One headword as the card shows it, whichever dictionary it came from. */
+interface Shown {
+  heading?: string
+  /** Empty when the dictionary doesn't have it. */
+  lines: { sound?: string; text: string }[]
+}
+
+/** Each dictionary loads only when its first word is tapped, so English never pulls in pinyin-pro. */
+async function find(word: string, language: Language): Promise<{ shown: Shown[]; looked: LookedUp[] }> {
+  if (language === 'en') {
+    const { lookup, lookedUpEnglish } = await import('./ecdict')
+    const found = await lookup(word)
+    const entries = found.entries.slice(0, MAX_ENGLISH_ENTRIES)
+    const shown = entries.length
+      ? entries.map((e) => ({
+          heading: e.word !== found.text || entries.length > 1 ? e.word : undefined,
+          lines: e.meanings.map((text, i) => ({ sound: i === 0 && e.phonetic ? `/${e.phonetic}/` : undefined, text })),
+        }))
+      : [{ lines: [] }]
+    return { shown, looked: lookedUpEnglish(found) }
+  }
+  const { lookup, lookedUp, readable, tidyMeaning } = await import('./cedict')
+  const lookups = await lookup(word)
+  const split = lookups.length > 1
+  const shown = lookups.map((l) => ({
+    heading: split ? l.text : undefined,
+    lines: l.entries.slice(0, MAX_READINGS).map((e) => ({
+      sound: readable(e.pinyin),
+      text: e.meanings.slice(0, MAX_MEANINGS).map(tidyMeaning).join('; '),
+    })),
+  }))
+  return { shown, looked: lookedUp(lookups) }
+}
 
 /** Meaning of a tapped word, docked above the main button so it stays in thumb reach. Loaded lazily. */
-export default function WordCard({ word, canExplain, onLookedUp, onExplain, onClose }: WordCardProps) {
-  const [result, setResult] = useState<{ word: string; lookups?: Lookup[]; error?: boolean }>()
+export default function WordCard({ word, language, canExplain, onLookedUp, onExplain, onClose }: WordCardProps) {
+  const [result, setResult] = useState<{ word: string; shown?: Shown[]; error?: boolean }>()
 
   useEffect(() => {
     let current = true
-    lookup(word).then(
-      (lookups) => {
+    find(word, language).then(
+      ({ shown, looked }) => {
         if (!current) return
-        setResult({ word, lookups })
-        onLookedUp(lookedUp(lookups))
+        setResult({ word, shown })
+        onLookedUp(looked)
       },
       (err) => {
         console.warn('[luter] dictionary', err)
@@ -40,10 +77,9 @@ export default function WordCard({ word, canExplain, onLookedUp, onExplain, onCl
       current = false
     }
     // Only a new word is a new lookup; onLookedUp changes on every render.
-  }, [word])
+  }, [word, language])
 
   const found = result?.word === word ? result : undefined
-  const split = (found?.lookups?.length ?? 0) > 1
 
   return (
     <section
@@ -63,16 +99,15 @@ export default function WordCard({ word, canExplain, onLookedUp, onExplain, onCl
         ) : found.error ? (
           <p className="text-muted-foreground">Couldn't load the dictionary. Check your connection and tap the word again.</p>
         ) : (
-          found.lookups!.map((l) => (
-            <div key={l.text}>
-              {split && <p className="font-medium">{l.text}</p>}
-              {l.entries.length === 0 ? (
+          found.shown!.map((l, i) => (
+            <div key={i}>
+              {l.heading && <p className="font-medium">{l.heading}</p>}
+              {l.lines.length === 0 ? (
                 <p className="text-muted-foreground">Not in the dictionary.</p>
               ) : (
-                l.entries.slice(0, MAX_READINGS).map((e, i) => (
-                  <p key={i}>
-                    <span className="text-muted-foreground">{readable(e.pinyin)}</span>{' '}
-                    {e.meanings.slice(0, MAX_MEANINGS).map(tidyMeaning).join('; ')}
+                l.lines.map((line, j) => (
+                  <p key={j}>
+                    {line.sound && <span className="text-muted-foreground">{line.sound}</span>} {line.text}
                   </p>
                 ))
               )}

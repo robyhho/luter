@@ -1,5 +1,6 @@
 import { convert } from 'pinyin-pro'
 import type { LookedUp } from '../live/record'
+import { cachedDictionary } from './store'
 
 /** One reading of a word in CC-CEDICT. Pinyin keeps the dictionary's tone numbers; see readable(). */
 export interface Entry {
@@ -68,57 +69,11 @@ export function readable(pinyin: string): string {
   return convert(pinyin.replaceAll('5', ''), { format: 'numToSymbol' })
 }
 
-const DB_NAME = 'luter-dictionary'
-const WORDS = 'words'
-const META = 'meta'
+const dictionary = cachedDictionary('luter-dictionary', '/cedict.txt', parse)
 
-let loading: Promise<IDBDatabase> | undefined
-
-/**
- * Opens the on-device dictionary, downloading it into IndexedDB the first time
- * (about 3.5 MB). Safe to call often; a failed load is retried on the next call.
- */
-export function loadDictionary(): Promise<IDBDatabase> {
-  loading ??= openAndFill().catch((err) => {
-    loading = undefined
-    throw err
-  })
-  return loading
-}
+/** Opens the on-device dictionary, downloading it into IndexedDB the first time (about 3.5 MB). */
+export const loadDictionary = dictionary.load
 
 export async function lookup(word: string): Promise<Lookup[]> {
-  const db = await loadDictionary()
-  return lookupWord(word, async (w) => (await request(db.transaction(WORDS).objectStore(WORDS).get(w))) ?? [])
-}
-
-async function openAndFill(): Promise<IDBDatabase> {
-  const open = indexedDB.open(DB_NAME, 1)
-  open.onupgradeneeded = () => {
-    open.result.createObjectStore(WORDS)
-    open.result.createObjectStore(META)
-  }
-  const db = await request(open)
-  if (await request(db.transaction(META).objectStore(META).get('loadedAt'))) return db
-
-  const res = await fetch('/cedict.txt')
-  if (!res.ok) throw new Error(`Dictionary download failed (HTTP ${res.status})`)
-  const words = parse(await res.text())
-  const tx = db.transaction([WORDS, META], 'readwrite')
-  const store = tx.objectStore(WORDS)
-  for (const [word, entries] of words) store.put(entries, word)
-  // Written last, in the same transaction, so a half-filled dictionary never counts as loaded.
-  tx.objectStore(META).put(new Date().toISOString(), 'loadedAt')
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error)
-  })
-  return db
-}
-
-function request<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+  return lookupWord(word, async (w) => (await dictionary.get(w)) ?? [])
 }

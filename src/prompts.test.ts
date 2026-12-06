@@ -111,6 +111,13 @@ describe('sessionPrompt', () => {
     expect(sessionPrompt('topic', 'food', plan).simplify).toMatch(/simpler/i)
   })
 
+  it('explains a word in fluency mode briefly in Mandarin, then carries on in English', () => {
+    const explain = sessionPrompt('fluency', '', null).explain('ballpark')
+    expect(explain).toContain('"ballpark"')
+    expect(explain).toMatch(/Mandarin/)
+    expect(explain).toMatch(/carry on in English/i)
+  })
+
   it('ignores the topic and plan in fluency mode', () => {
     expect(sessionPrompt('fluency', 'food', plan).system).toBe(sessionPrompt('fluency', 'family', null).system)
   })

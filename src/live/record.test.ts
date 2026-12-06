@@ -47,6 +47,12 @@ describe('addLookups', () => {
     ])
   })
 
+  it('records an English lemma with its Chinese gloss, which has no pinyin', () => {
+    const r = newRecord({ id: 'abc', mode: 'fluency', topicId: '', now: started })
+    addLookups(r, 'tap', [{ word: 'run', gloss: 'vi. 跑' }], started)
+    expect(r.lookups).toEqual([{ word: 'run', kind: 'tap', at: '2026-12-05T10:00:00.000Z', gloss: 'vi. 跑' }])
+  })
+
   it('records a word once per session, so tapping it again is no second penalty', () => {
     const r = newRecord({ id: 'abc', mode: 'topic', topicId: 'food', now: started })
     addLookups(r, 'tap', [{ word: '饿' }], started)
@@ -147,6 +153,16 @@ describe('buildSave within the server caps', () => {
     expect(buildSave(r, [], ended).lookups).toEqual([
       { word: '长', kind: 'tap', at: '2026-12-05T10:00:00.000Z' },
       { word: '短', kind: 'tap', at: '2026-12-05T10:00:00.000Z', pinyin: 'duǎn', gloss: 'x'.repeat(MAX_LOOKUP_GLOSS) },
+    ])
+  })
+})
+
+describe('buildSave for English lookups', () => {
+  it('keeps a gloss without pinyin, cut to fit', () => {
+    const r = newRecord({ id: 'abc', mode: 'fluency', topicId: '', now: started })
+    addLookups(r, 'tap', [{ word: 'run', gloss: '跑'.repeat(MAX_LOOKUP_GLOSS + 1) }], started)
+    expect(buildSave(r, [], ended).lookups).toEqual([
+      { word: 'run', kind: 'tap', at: '2026-12-05T10:00:00.000Z', gloss: '跑'.repeat(MAX_LOOKUP_GLOSS) },
     ])
   })
 })

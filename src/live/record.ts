@@ -44,7 +44,8 @@ export function addLookups(record: SessionRecord, kind: 'tap' | 'explain', words
   const at = now.toISOString()
   for (const { word, pinyin, gloss } of words) {
     const i = record.lookups.findIndex((l) => l.word === word)
-    const lookup = { word, kind, at, ...(pinyin && gloss ? { pinyin, gloss } : {}) }
+    // English words have a Chinese gloss and no pinyin.
+    const lookup = { word, kind, at, ...(pinyin && gloss ? { pinyin, gloss } : gloss && !pinyin ? { gloss } : {}) }
     if (i < 0) record.lookups.push(lookup)
     else if (kind === 'explain' && record.lookups[i].kind === 'tap') record.lookups[i] = { ...record.lookups[i], ...lookup }
   }
@@ -67,10 +68,11 @@ export function buildSave(record: SessionRecord, lines: Line[], endedAt: Date): 
     lookups: record.lookups
       .filter((l) => l.word.length <= MAX_LOOKUP_WORD)
       .slice(-MAX_SESSION_LOOKUPS)
-      .map(({ pinyin, gloss, ...l }) =>
-        // The server only adds a new word with both; cut pinyin would be wrong, a cut gloss is still useful.
-        pinyin && gloss && pinyin.length <= MAX_LOOKUP_PINYIN ? { ...l, pinyin, gloss: gloss.slice(0, MAX_LOOKUP_GLOSS) } : l,
-      ),
+      .map(({ pinyin, gloss, ...l }) => {
+        // The server only adds a new Chinese word with both; cut pinyin would be wrong, a cut gloss is still useful.
+        if (!gloss || (pinyin && pinyin.length > MAX_LOOKUP_PINYIN)) return l
+        return { ...l, ...(pinyin ? { pinyin } : {}), gloss: gloss.slice(0, MAX_LOOKUP_GLOSS) }
+      }),
   }
 }
 

@@ -165,7 +165,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
         </details>
 
         <p className="text-xs text-muted-foreground">
-          Dictionary:{' '}
+          Dictionaries:{' '}
           <a className="underline" href="https://www.mdbg.net/chinese/dictionary?page=cedict" target="_blank" rel="noreferrer">
             CC-CEDICT
           </a>
@@ -173,7 +173,11 @@ export function SettingsSheet(props: SettingsSheetProps) {
           <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
             CC BY-SA 4.0
           </a>
-          . Traditional characters removed.
+          . Traditional characters removed.{' '}
+          <a className="underline" href="https://github.com/skywind3000/ECDICT" target="_blank" rel="noreferrer">
+            ECDICT
+          </a>
+          , MIT licence, trimmed to common words.
         </p>
       </div>
     </dialog>

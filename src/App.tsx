@@ -38,6 +38,7 @@ import {
 } from './scenarios'
 
 const LineText = lazy(() => import('./transcript/line-text'))
+const EnglishLine = lazy(() => import('./transcript/english-line'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
 const Onboarding = lazy(() => import('./onboarding'))
 
@@ -150,6 +151,7 @@ function MainScreen({
   const planRef = useRef<{ topic: string; plan: Promise<SessionPlan | null> } | null>(null)
   const lookedUpRef = useRef<{ word: string; words: LookedUp[] } | null>(null)
   const tutorRef = useRef<Tutor | null>(null)
+  const Text = mode === 'fluency' ? EnglishLine : LineText
 
   // The learner's vocabulary or topics changed, so the plan fetched before is out of date.
   const refreshPlan = useCallback(() => {
@@ -360,7 +362,7 @@ function MainScreen({
               <Message key={l.id} from={l.who === 'you' ? 'user' : 'assistant'} className="py-2">
                 <MessageContent className="text-base leading-relaxed">
                   <Suspense fallback={l.text}>
-                    <LineText
+                    <Text
                       text={l.text}
                       selected={selectedWord?.line === l.id ? selectedWord.index : undefined}
                       onSelect={(index, word) =>
@@ -399,6 +401,7 @@ function MainScreen({
           <Suspense fallback={null}>
             <WordCard
               word={selectedWord.word}
+              language={profile.targetLanguage}
               canExplain={status === 'live'}
               onLookedUp={(words) => {
                 lookedUpRef.current = { word: selectedWord.word, words }

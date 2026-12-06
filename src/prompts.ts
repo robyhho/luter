@@ -190,7 +190,7 @@ export function sessionPrompt(
     return {
       ...scene,
       explain: (word) =>
-        `(They tapped "${word}" in the transcript and asked what it means. Step out of the conversation for a moment and explain it in one or two short sentences of simple English, then carry on where you left off.)`,
+        `(They tapped "${word}" in the transcript and asked what it means. Step out of the conversation for a moment and explain it briefly in Mandarin Chinese (standard Putonghua), one or two short sentences on what it means here, then carry on in English where you left off.)`,
       simplify: '',
     }
   }
