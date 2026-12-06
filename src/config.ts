@@ -67,4 +67,8 @@ export const config = {
   resumeSeedTurns: 6,
   // Give up after this many reconnects with no completed turn in between.
   maxReconnects: 3,
+  // A reconnect that can't get through keeps trying for this long, then ends the conversation and keeps it in the outbox.
+  reconnectWindowMs: 60_000,
+  // Waits between those tries; the last one repeats. Coming back online tries again at once.
+  reconnectDelaysMs: [1000, 2000, 4000, 8000],
 }

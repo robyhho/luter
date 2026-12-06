@@ -821,7 +821,7 @@ function statusText(phase: Phase, detail: string, speaking: boolean, hold: boole
     case 'connecting':
       return 'Connecting…'
     case 'reconnecting':
-      return 'Reconnecting, hold on…'
+      return detail || 'Reconnecting, hold on…'
     case 'listening':
       return hold ? 'Listening, let go to send' : 'Listening. Your turn, just talk'
     case 'ready':

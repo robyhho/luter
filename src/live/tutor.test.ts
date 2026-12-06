@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveServerMessage } from '@google/genai'
 import type { SessionPlan, SessionSave } from '../../shared/api'
-import { reviewTurn, saveSession, translate } from '../api'
+import { NetworkError, fetchLiveToken, reviewTurn, saveSession, translate } from '../api'
 import { startMic } from '../audio/mic'
 import { sessionPrompt } from '../prompts'
 import { defaultInterview, type ScenarioId } from '../scenarios'
@@ -13,7 +13,8 @@ interface FakeSession {
   sendRealtimeInput: ReturnType<typeof vi.fn>
   close: ReturnType<typeof vi.fn>
   onmessage(m: LiveServerMessage): void
-  config: { realtimeInputConfig?: unknown }
+  onclose(e: Partial<CloseEvent>): void
+  config: { realtimeInputConfig?: unknown; sessionResumption?: unknown }
 }
 
 const sessions: FakeSession[] = []
@@ -24,8 +25,8 @@ vi.mock('@google/genai', () => ({
   StartSensitivity: { START_SENSITIVITY_LOW: 'START_SENSITIVITY_LOW' },
   GoogleGenAI: class {
     live = {
-      connect: async ({ callbacks, config }: { callbacks: { onmessage(m: LiveServerMessage): void }; config: FakeSession['config'] }) => {
-        const session = { sendRealtimeInput: vi.fn(), close: vi.fn(), onmessage: callbacks.onmessage, config }
+      connect: async ({ callbacks, config }: { callbacks: Pick<FakeSession, 'onmessage' | 'onclose'>; config: FakeSession['config'] }) => {
+        const session = { sendRealtimeInput: vi.fn(), close: vi.fn(), onmessage: callbacks.onmessage, onclose: callbacks.onclose, config }
         sessions.push(session)
         return session
       },
@@ -52,7 +53,7 @@ vi.mock('../audio/player', () => ({
 vi.mock('../device', () => ({ keepScreenAwake: () => () => {}, setAudioSession() {} }))
 vi.mock('../api', async (actual) => ({
   ...(await actual<typeof import('../api')>()),
-  fetchLiveToken: async () => 'token',
+  fetchLiveToken: vi.fn(async () => 'token'),
   saveSession: vi.fn(async () => ({ saved: true })),
   translate: vi.fn(async (text: string) => ({ translation: `EN ${text}` })),
   reviewTurn: vi.fn(async () => ({ card: null })),
@@ -109,7 +110,8 @@ beforeEach(() => {
   windowListeners.clear()
   documentListeners.clear()
   doc.visibilityState = 'visible'
-  vi.mocked(saveSession).mockClear()
+  vi.mocked(saveSession).mockClear().mockImplementation(async () => ({ saved: true }))
+  vi.mocked(fetchLiveToken).mockClear().mockImplementation(async () => 'token')
   vi.mocked(translate).mockClear()
   vi.mocked(reviewTurn).mockClear()
   vi.stubGlobal('AudioContext', class {
@@ -567,5 +569,98 @@ describe('Tutor turn-taking, hold to talk', () => {
     tutor.stopTalking()
     await vi.advanceTimersByTimeAsync(300)
     expect(current().sendRealtimeInput).not.toHaveBeenCalledWith({ activityEnd: {} })
+  })
+})
+
+describe('Tutor losing the network', () => {
+  let statuses: [string, string | undefined][] = []
+  const lastStatus = () => statuses.at(-1)
+  const goOffline = () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    vi.mocked(fetchLiveToken).mockImplementation(async () => {
+      throw new NetworkError()
+    })
+  }
+  const goOnline = () => {
+    vi.stubGlobal('navigator', { onLine: true })
+    vi.mocked(fetchLiveToken).mockImplementation(async () => 'token')
+  }
+
+  async function talking(): Promise<Tutor> {
+    statuses = []
+    const tutor = new Tutor({ ...events, status: (s, d) => statuses.push([s, d]) })
+    await tutor.start({ mode: 'topic', topic: 'food', model: 'm', voice: 'v', target: 'zh', support: 'en', plan: Promise.resolve(plan) })
+    current().onmessage({ setupComplete: {} } as LiveServerMessage)
+    current().onmessage({ sessionResumptionUpdate: { resumable: true, newHandle: 'h1' } } as LiveServerMessage)
+    audio()
+    tutorSays('你好')
+    turnComplete()
+    learnerSays('你好')
+    return tutor
+  }
+
+  it('keeps trying for a minute, then ends with the conversation in the outbox and says so', async () => {
+    vi.mocked(saveSession).mockImplementation(async () => {
+      throw new NetworkError()
+    })
+    await talking()
+    goOffline()
+    current().onclose({ code: 1006, reason: '' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(lastStatus()).toEqual(['reconnecting', 'No connection. Trying to reconnect…'])
+    expect(sessions).toHaveLength(1)
+    const tries = vi.mocked(fetchLiveToken).mock.calls.length
+    expect(tries).toBeGreaterThan(3)
+    expect(tries).toBeLessThan(10)
+    micChunk()
+    expect(audioSent()).toBe(0)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(lastStatus()).toEqual(['idle', "Lost the connection. Your conversation is saved and will upload when you're back online."])
+    expect(lines.map((l) => l.text)).toEqual(['你好', '你好'])
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(outbox()).toEqual([[2, true]])
+
+    // What the app's flush does when the network is back.
+    vi.mocked(saveSession).mockImplementation(async () => ({ saved: true }))
+    await sessionOutbox.flush(saveSession)
+    expect(outbox()).toEqual([])
+  })
+
+  it('carries on the same conversation when the network comes back in time', async () => {
+    const tutor = await talking()
+    goOffline()
+    windowListeners.get('offline')?.()
+    expect(sessions[0].close).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(lastStatus()).toEqual(['reconnecting', 'No connection. Trying to reconnect…'])
+
+    goOnline()
+    windowListeners.get('online')?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sessions).toHaveLength(2)
+    expect(current().config.sessionResumption).toEqual({ handle: 'h1' })
+    current().onmessage({ setupComplete: {} } as LiveServerMessage)
+    expect(lastStatus()).toEqual(['live', undefined])
+
+    await vi.advanceTimersByTimeAsync(58_000) // past the reconnect window, inside the idle timeout
+    expect(lastStatus()).toEqual(['live', undefined])
+    tutorFinishesPlaying()
+    micChunk()
+    expect(audioSent()).toBe(1)
+    expect(saveSession).not.toHaveBeenCalled()
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(vi.mocked(saveSession).mock.calls[0][0].turns).toHaveLength(2)
+  })
+
+  it('says the conversation is saved when End is tapped while there is no connection', async () => {
+    const tutor = await talking()
+    goOffline()
+    windowListeners.get('offline')?.()
+    await vi.advanceTimersByTimeAsync(0)
+    tutor.stop()
+    expect(lastStatus()).toEqual(['idle', "No connection. Your conversation is saved and will upload when you're back online."])
+    expect(outbox()).toEqual([[2, true]])
   })
 })

@@ -2,7 +2,7 @@ import { GoogleGenAI, Modality, StartSensitivity, type LiveServerMessage, type S
 import type { Language, Mode, SessionPlan, Verdict } from '../../shared/api'
 import type { FluencyPlan } from '../../shared/english'
 import type { FeedbackCard } from '../../shared/feedback'
-import { fetchLiveToken, reviewTurn, saveSession, translate } from '../api'
+import { NetworkError, SignedOutError, fetchLiveToken, reviewTurn, saveSession, translate } from '../api'
 import { config } from '../config'
 import { fluencyScene, sessionPrompt, type SessionPrompt } from '../prompts'
 import type { ReviewBrief } from '../interview'
@@ -105,6 +105,8 @@ interface Conversation {
 
 const IDLE_MESSAGE = 'Ended after a minute of quiet. Tap to start again.'
 const PAUSED_MESSAGE = 'Ended after 10 minutes paused. Tap to start again.'
+const NO_CONNECTION = 'No connection. Trying to reconnect…'
+const SAVED_FOR_LATER = "Your conversation is saved and will upload when you're back online."
 /** How long a finished conversation waits for its last translations and feedback cards before saving without them. */
 const BACKGROUND_WAIT_MS = 8000
 /** How long the save waits for the learner to rate the cards in the summary. */
@@ -145,6 +147,11 @@ export class Tutor {
   private modelTurnOpen = false
   private reconnectAfterTurn = false
   private goAwayTimer?: ReturnType<typeof setTimeout>
+  private retryTimer?: ReturnType<typeof setTimeout>
+  private giveUpTimer?: ReturnType<typeof setTimeout>
+  private retries = 0
+  /** The last reconnect try couldn't reach the server at all. */
+  private unreachable = false
 
   private conv?: Conversation
   /** The current tutor turn's line. Late text after the turn ends still goes here until the next turn starts. */
@@ -207,6 +214,8 @@ export class Tutor {
     sessionOutbox.hold(conv.record.id)
     addEventListener('pagehide', this.keepPartial)
     document.addEventListener('visibilitychange', this.onVisibilityChange)
+    addEventListener('offline', this.onOffline)
+    addEventListener('online', this.onOnline)
     this.events.transcript([])
     this.events.drift(summariseDrift([], 0))
     this.events.status('connecting')
@@ -267,6 +276,7 @@ export class Tutor {
   }
 
   stop(reason?: string): void {
+    if (!reason && this.reconnecting && this.cutOff) return this.lostConnection('No connection.')
     this.stopping = true
     this.attempt++
     this.session?.close()
@@ -419,9 +429,10 @@ export class Tutor {
     this.startConversation()
   }
 
+  /** Waiting for the connection to come back is quiet, but the learner hasn't gone. */
   private updateIdle(): void {
     if (!this.mic) return
-    if (this.paused || this.reading) this.idle.stop()
+    if (this.paused || this.reading || this.reconnecting) this.idle.stop()
     else this.idle.start()
   }
 
@@ -434,7 +445,13 @@ export class Tutor {
       this.events.paused(false)
     }
     clearTimeout(this.goAwayTimer)
+    clearTimeout(this.retryTimer)
+    clearTimeout(this.giveUpTimer)
+    this.retryTimer = undefined
+    removeEventListener('offline', this.onOffline)
+    removeEventListener('online', this.onOnline)
     this.reconnecting = null
+    this.unreachable = false
     this.reconnectAfterTurn = false
     this.modelTurnOpen = false
     this.cut = false
@@ -464,13 +481,24 @@ export class Tutor {
     this.events.status('error', detail)
   }
 
+  /** Ends a conversation the network took away. The outbox keeps it, and the app sends that when the network is back. */
+  private lostConnection(lead: string): void {
+    this.events.log(`ended without a connection (${lead})`)
+    this.stopping = true
+    this.attempt++
+    this.session?.close()
+    this.cleanup()
+    const kept = this.endConversation()
+    this.events.status('idle', `${lead} ${kept ? SAVED_FOR_LATER : 'Tap to start again.'}`)
+  }
+
   /**
    * Saves the conversation once it has at least one learner turn. The final record goes into the outbox
-   * before anything is sent, then waits briefly for the last translations.
+   * before anything is sent, then waits briefly for the last translations. True if there was something to save.
    */
-  private endConversation(): void {
+  private endConversation(): boolean {
     const conv = this.conv
-    if (!conv?.open) return
+    if (!conv?.open) return false
     this.finishTutorTurn()
     conv.feedback?.update(conv.lines, true)
     conv.open = false
@@ -482,7 +510,7 @@ export class Tutor {
       conv.rating = false
       sessionOutbox.release(conv.record.id)
       this.events.log('not saved: you didn’t say anything')
-      return
+      return false
     }
     // Still held while the translations finish, so a flush can't send this record without them.
     sessionOutbox.put(save, true)
@@ -503,6 +531,7 @@ export class Tutor {
     void saving.finally(() => {
       if (this.saving === saving) this.saving = null
     })
+    return true
   }
 
   /**
@@ -618,8 +647,13 @@ export class Tutor {
     this.spokeSinceReply = false // the gap isn't reply latency
     this.awaitingFirstAudio = true
     this.reconnecting = this.handle ? 'resume' : 'fresh'
+    this.retries = 0
+    this.unreachable = false
+    clearTimeout(this.giveUpTimer)
+    this.giveUpTimer = setTimeout(() => this.lostConnection('Lost the connection.'), config.reconnectWindowMs)
+    this.updateIdle()
     this.events.log(`reconnecting (${why}), ${this.reconnecting === 'resume' ? 'resuming' : 'fresh session'}`)
-    this.events.status('reconnecting')
+    this.reportReconnecting()
     const old = this.session
     this.session = undefined
     this.ready = false
@@ -630,28 +664,65 @@ export class Tutor {
   }
 
   private async retry(): Promise<void> {
+    this.retryTimer = undefined
     if (this.reconnecting === 'fresh') {
       this.kickoff = resumeSeed(this.conv?.lines ?? [], config.resumeSeedTurns)
       this.kickedOff = false
     }
+    const attempt = this.attempt + 1 // the number connect() takes before its first await
     try {
       await this.connect(fetchLiveToken(), this.reconnecting === 'resume' ? this.handle : undefined)
     } catch (err) {
-      this.reconnectFailed({ message: errorMessage(err) })
+      if (attempt === this.attempt) this.reconnectFailed({ message: errorMessage(err) }, err)
     }
   }
 
-  private reconnectFailed(f: Failure): void {
-    if (this.stopping) return
+  /**
+   * Tries again until the reconnect window runs out. Not reaching the server says nothing about the resumption
+   * handle, so only a failure the server gave switches to a fresh session.
+   */
+  private reconnectFailed(f: Failure, err?: unknown): void {
+    if (this.stopping || !this.reconnecting) return
+    this.attempt++ // a socket that fails before setup reports it twice, by its close and by connect() throwing
     const quota = 'message' in f ? isQuotaRefusal(f.message) : isQuotaRefusal(f.reason)
-    if (this.reconnecting === 'resume' && !quota) {
+    if (quota || err instanceof SignedOutError) return this.fail(f)
+    this.unreachable = err instanceof NetworkError
+    if (this.reconnecting === 'resume' && !this.unreachable) {
       this.events.log(`resume failed (${describeFailure(f)}), starting a fresh session`)
       this.reconnecting = 'fresh'
       this.handle = undefined
       void this.retry()
       return
     }
-    this.fail(f)
+    const delays = config.reconnectDelaysMs
+    const delay = delays[Math.min(this.retries++, delays.length - 1)]
+    this.events.log(`reconnect failed (${describeFailure(f)}), trying again in ${delay / 1000}s`)
+    this.reportReconnecting()
+    this.retryTimer = setTimeout(() => void this.retry(), delay)
+  }
+
+  /** navigator.onLine is only a hint, so a failed try that couldn't reach the server counts as offline too. */
+  private get cutOff(): boolean {
+    return this.unreachable || navigator.onLine === false
+  }
+
+  private reportReconnecting(): void {
+    this.events.status('reconnecting', this.cutOff ? NO_CONNECTION : undefined)
+  }
+
+  /** A socket can sit open for a while after the network goes, so don't wait for it to close. */
+  private onOffline = (): void => {
+    if (this.reconnecting) this.reportReconnecting()
+    else if (this.ready) this.reconnect('offline')
+  }
+
+  private onOnline = (): void => {
+    if (!this.reconnecting) return
+    this.unreachable = false
+    this.reportReconnecting()
+    if (!this.retryTimer) return
+    clearTimeout(this.retryTimer)
+    void this.retry()
   }
 
   private onPlayingChange(playing: boolean): void {
@@ -725,9 +796,11 @@ export class Tutor {
       this.everLive = true
       if (this.reconnecting) this.events.log(`reconnected (${this.reconnecting})`)
       this.reconnecting = null
+      this.unreachable = false
+      clearTimeout(this.giveUpTimer)
       this.events.status('live')
       this.events.log('setup complete')
-      this.idle.touch()
+      this.updateIdle()
       this.startConversation()
     }
 
