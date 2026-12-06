@@ -10,7 +10,11 @@ describe('trackedItems', () => {
   })
 
   it('skips lookups that are not English words', () => {
-    expect(trackedItems([{ word: '饺子' }, { word: 'x1' }], [])).toEqual([])
+    expect(trackedItems([{ word: '饺子', gloss: 'dumplings' }, { word: 'x1', gloss: '?' }], [])).toEqual([])
+  })
+
+  it("skips words the dictionary doesn't know, such as names and transcription slips", () => {
+    expect(trackedItems([{ word: 'brightwave' }, { word: 'sam', gloss: null }], [])).toEqual([])
   })
 
   it('tracks corrected phrases with what was said, and idioms on their own', () => {

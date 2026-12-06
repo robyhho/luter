@@ -28,13 +28,34 @@ interface Storage {
 }
 
 const KEY = 'luter.review'
+const PENDING_KEY = 'luter.review.pending'
 
 // The learner may read the review in pieces between other apps, and iOS can reload the page in between.
 export function rememberReview(finished: FinishedReview, storage: Storage = localStorage): void {
   try {
     storage.setItem(KEY, JSON.stringify(finished))
+    storage.removeItem(PENDING_KEY)
   } catch {
     // Only lost if the page reloads.
+  }
+}
+
+// The review takes up to a minute or so, long enough for iOS to reload a hidden page, so it can be asked for again.
+export function rememberPending(request: ReviewRequest, storage: Storage = localStorage): void {
+  try {
+    storage.setItem(PENDING_KEY, JSON.stringify(request))
+  } catch {
+    // Only lost if the page reloads.
+  }
+}
+
+/** The Worker checks the rest of the request again. */
+export function pendingReview(storage: Storage = localStorage): ReviewRequest | null {
+  try {
+    const r = JSON.parse(storage.getItem(PENDING_KEY) ?? 'null') as Partial<ReviewRequest> | null
+    return typeof r?.sessionId === 'string' && typeof r.title === 'string' && Array.isArray(r.turns) ? (r as ReviewRequest) : null
+  } catch {
+    return null
   }
 }
 
@@ -51,6 +72,7 @@ export function rememberedReview(storage: Storage = localStorage): FinishedRevie
 export function forgetReview(storage: Storage = localStorage): void {
   try {
     storage.removeItem(KEY)
+    storage.removeItem(PENDING_KEY)
   } catch {
     // Nothing to forget.
   }

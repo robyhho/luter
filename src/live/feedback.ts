@@ -1,4 +1,4 @@
-import { worthReviewing, type FeedbackCard, type FeedbackRequest } from '../../shared/feedback'
+import { MAX_FEEDBACK_GIVEN, MAX_FEEDBACK_TURN, worthReviewing, type FeedbackCard, type FeedbackRequest } from '../../shared/feedback'
 import type { Line } from './tutor'
 
 export interface PendingReview {
@@ -40,7 +40,12 @@ export class FeedbackQueue {
       this.tail = this.tail.then(async () => {
         let card: FeedbackCard | null = null
         try {
-          card = await this.review({ tutor: r.tutor, learner: r.learner, given: [...this.given] })
+          // Cut to the Worker's caps, which would refuse the whole review: the tutor's question is at the end of its turn.
+          card = await this.review({
+            tutor: r.tutor.slice(-MAX_FEEDBACK_TURN),
+            learner: r.learner.slice(0, MAX_FEEDBACK_TURN),
+            given: this.given.slice(-MAX_FEEDBACK_GIVEN),
+          })
         } catch (err) {
           console.warn('[luter] feedback failed', err)
         }

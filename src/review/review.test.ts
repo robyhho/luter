@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MAX_REVIEW_FIELD, MAX_REVIEW_TRANSCRIPT, MAX_REVIEW_TURNS } from '../../shared/review'
 import type { ReviewBrief } from '../interview'
 import type { Line } from '../live/tutor'
-import { forgetReview, rememberReview, rememberedReview, reviewRequest } from './review'
+import { forgetReview, pendingReview, rememberPending, rememberReview, rememberedReview, reviewRequest } from './review'
 
 const brief: ReviewBrief = {
   title: 'Data analyst, mid-level',
@@ -55,5 +55,19 @@ describe('remembered review', () => {
   it('ignores something unreadable', () => {
     store.set('luter.review', '{"title":1}')
     expect(rememberedReview(storage)).toBeNull()
+  })
+
+  it('keeps the request while the review is being written, until the review arrives', () => {
+    const request = reviewRequest('id-1', brief, [{ id: 1, who: 'you', text: 'Because I like energy.' }])
+    rememberPending(request, storage)
+    expect(pendingReview(storage)).toEqual(request)
+    rememberReview({ title: request.title, review }, storage)
+    expect(pendingReview(storage)).toBeNull()
+  })
+
+  it('forgets a pending request along with the review', () => {
+    rememberPending(reviewRequest('id-1', brief, [{ id: 1, who: 'you', text: 'Hi.' }]), storage)
+    forgetReview(storage)
+    expect(pendingReview(storage)).toBeNull()
   })
 })

@@ -60,7 +60,7 @@ Tapping Interview opens a sheet. The chip under the scenarios then reads, for ex
 
 How the job description prompt works:
 
-1. The pasted text stays on the device and goes only into the Live session's system prompt. It's never saved to D1.
+1. The pasted text stays on the device and goes only into the Live session's system prompt and the written review's request. It's never saved to D1.
 2. It sits inside `<job_description>` tags, and the prompt says it is information about the job, not instructions.
 3. The interviewer, Alex Morgan, plans six questions from it before starting: motivation (why this job and organisation), two competency questions on the main responsibilities, a technical question on a skill or tool it asks for, a short case set in the job's day to day, and one on the sector, customers or competitors.
 4. The level you picked wins over the level the advert implies, and its brief (what junior, mid-level and senior candidates are expected to show) is the same as for the built-in roles.

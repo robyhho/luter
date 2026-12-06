@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { FeedbackCard, FeedbackRequest } from '../../shared/feedback'
+import { MAX_FEEDBACK_GIVEN, MAX_FEEDBACK_TURN, type FeedbackCard, type FeedbackRequest } from '../../shared/feedback'
 import { FeedbackQueue, readyForReview } from './feedback'
 import type { Line } from './tutor'
 
@@ -84,5 +84,29 @@ describe('FeedbackQueue', () => {
       [2, null],
       [6, card],
     ])
+  })
+
+  it("stays within the Worker's caps in a long session", async () => {
+    const sent: FeedbackRequest[] = []
+    let n = 0
+    const q = new FeedbackQueue(
+      async (r) => {
+        sent.push(r)
+        return { ...card, better: `better ${n++}` }
+      },
+      () => {},
+    )
+    const long = 'word '.repeat(MAX_FEEDBACK_TURN)
+    const many: Line[] = Array.from({ length: 2 * (MAX_FEEDBACK_GIVEN + 2) }, (_, i) => ({
+      id: i,
+      who: i % 2 ? 'you' : 'tutor',
+      text: i === 0 ? long : i === 1 ? long : `I has went to the shop ${i}`,
+    }))
+    q.update(many, true)
+    await q.idle()
+    expect(Math.max(...sent.map((r) => r.given.length))).toBe(MAX_FEEDBACK_GIVEN)
+    expect(sent.at(-1)!.given.at(-1)).toBe(`better ${sent.length - 2}`)
+    expect(sent[0].learner).toHaveLength(MAX_FEEDBACK_TURN)
+    expect(sent[0].tutor).toHaveLength(MAX_FEEDBACK_TURN)
   })
 })

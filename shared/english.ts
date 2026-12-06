@@ -35,13 +35,16 @@ export const MAX_SESSION_RESURFACED = 10
 const ENGLISH_WORD = /^[a-z]+(?:['-][a-z]+)*$/
 const MAX_WORD = 40
 
-/** The items one session adds or brings up again. A card the learner disagreed with isn't kept. */
+/**
+ * The items one session adds or brings up again. A card the learner disagreed with isn't kept, nor a word the
+ * dictionary doesn't know: that's usually a name or a transcription slip.
+ */
 export function trackedItems(lookups: { word: string; gloss?: string | null }[], cards: SavedCard[]): TrackedItem[] {
   const items = new Map<string, TrackedItem>()
   const add = (item: TrackedItem) => items.has(`${item.kind}:${item.text}`) || items.set(`${item.kind}:${item.text}`, item)
   for (const l of lookups) {
     const word = l.word.toLowerCase()
-    if (word.length <= MAX_WORD && ENGLISH_WORD.test(word)) add({ kind: 'word', text: word, ...(l.gloss ? { meaning: l.gloss } : {}) })
+    if (l.gloss && word.length <= MAX_WORD && ENGLISH_WORD.test(word)) add({ kind: 'word', text: word, meaning: l.gloss })
   }
   for (const c of cards) {
     if (c.verdict === 'disagree') continue
