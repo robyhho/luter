@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { interviewPrompt, pickQuestions, QUESTION_PLAN, roles } from './interview'
+import { MAX_REVIEW_JOB_DESCRIPTION } from '../shared/review'
 import { CUSTOM_ROLE, LEVELS, MAX_JOB_DESCRIPTION, ROLES, type InterviewChoice } from './scenarios'
 
 const jd = `Senior Shopper Insight Manager, Pebblebrook Drinks.
@@ -97,5 +98,39 @@ describe('interviewPrompt', () => {
     const { system } = interviewPrompt(choice({ role: CUSTOM_ROLE, jobDescription: long }), first)
     expect(system).toContain('x'.repeat(MAX_JOB_DESCRIPTION))
     expect(system).not.toContain('x'.repeat(MAX_JOB_DESCRIPTION + 1))
+  })
+})
+
+describe('interviewPrompt review context', () => {
+  const choice = (o: Partial<InterviewChoice>): InterviewChoice => ({ role: 'data-analyst', level: 'mid', jobDescription: '', ...o })
+
+  it('carries the questions drawn for the session, in the order asked', () => {
+    const { review } = interviewPrompt(choice({}), first)
+    expect(review.questions).toEqual(pickQuestions(roles['data-analyst'].questions, 'mid', first).map((q) => q.text))
+  })
+
+  it("carries the role's brief, level and what a strong answer shows", () => {
+    const { review } = interviewPrompt(choice({ level: 'senior' }), first)
+    expect(review.title).toBe('Data analyst, senior')
+    expect(review.level).toBe('senior')
+    expect(review.role).toMatch(/senior data analyst/i)
+    expect(review.role).toContain(roles['data-analyst'].employer)
+    expect(review.job).toContain(roles['data-analyst'].job)
+    expect(review.job).toContain(roles['data-analyst'].levels.senior)
+    expect(review.strong).toBe(roles['data-analyst'].strong)
+    expect(review.levelBrief).toMatch(/^Senior:/)
+    expect(review.jobDescription).toBeUndefined()
+  })
+
+  it('carries a pasted job description instead of questions', () => {
+    const { review } = interviewPrompt(choice({ role: CUSTOM_ROLE, jobDescription: jd }), first)
+    expect(review.questions).toEqual([])
+    expect(review.jobDescription).toBe(jd.trim())
+    expect(review.job).toBeUndefined()
+    expect(review.title).toBe('Your job description, mid-level')
+  })
+
+  it('caps a pasted job description the way the Worker does', () => {
+    expect(MAX_REVIEW_JOB_DESCRIPTION).toBe(MAX_JOB_DESCRIPTION)
   })
 })

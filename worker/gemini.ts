@@ -90,7 +90,7 @@ export async function generate(
   model: string,
   timeoutMs: number,
   body: unknown,
-): Promise<{ text: string } | { error: string }> {
+): Promise<{ text: string } | { error: string; status?: number }> {
   let r: Response
   try {
     r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -111,7 +111,7 @@ export async function generate(
     .map((p) => p.text ?? '')
     .join('')
     .trim()
-  if (!r.ok || !text) return { error: `${r.status}${out.error?.status ? `, ${out.error.status}` : ''}` }
+  if (!r.ok || !text) return { error: `${r.status}${out.error?.status ? `, ${out.error.status}` : ''}`, status: r.status }
   return { text }
 }
 

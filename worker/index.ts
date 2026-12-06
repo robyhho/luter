@@ -4,6 +4,7 @@ import { feedback, mintToken, translate } from './gemini'
 import { HttpError, assertSameOrigin, json } from './http'
 import { getPlan } from './plan'
 import { getMe, getTopics, putProfile } from './profile'
+import { reviewInterview } from './review'
 import { saveSession } from './sessions'
 
 interface Context {
@@ -25,6 +26,7 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   '/api/topics': { GET: async ({ env, user }) => getTopics(env.DB, await user()) },
   '/api/plan': { GET: async ({ env, user, url }) => getPlan(env.DB, await user(), url) },
   '/api/sessions': { POST: async ({ env, user, request }) => saveSession(env.DB, await user(), request) },
+  '/api/review': { POST: async ({ env, user, request }) => reviewInterview(env, await user(), request) },
 }
 
 export default {

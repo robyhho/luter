@@ -8,6 +8,7 @@ import { Tutor, type AudioTap, type Line, type Status } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
 import { sessionOutbox } from './live/outbox'
 import type { LookedUp } from './live/record'
+import { useInterviewReview } from './review/use-review'
 import { Button } from '@/components/ui/button'
 import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer'
 import {
@@ -43,6 +44,7 @@ const WordCard = lazy(() => import('./dictionary/word-card'))
 const Onboarding = lazy(() => import('./onboarding'))
 const FeedbackCard = lazy(() => import('./feedback/feedback-card'))
 const FeedbackSheet = lazy(() => import('./feedback/feedback-sheet'))
+const ReviewSheet = lazy(() => import('./review/review-sheet'))
 
 /** Start never waits longer than this for a plan that's still loading; it uses the topic's core words instead. */
 const PLAN_WAIT_MS = 4000
@@ -151,6 +153,7 @@ function MainScreen({
   // The last conversation's feedback cards can still be rated, before its save goes.
   const [rating, setRating] = useState(false)
   const [cardsOpen, setCardsOpen] = useState(false)
+  const review = useInterviewReview()
   const [drift, setDrift] = useState<DriftSummary>(() => summariseDrift([], 0))
   const [planVersion, setPlanVersion] = useState(0)
   const planRef = useRef<{ topic: string; plan: Promise<SessionPlan | null> } | null>(null)
@@ -186,6 +189,7 @@ function MainScreen({
         setRating(open)
         if (open) setCardsOpen(true)
       },
+      ended: ({ id, lines, interview }) => interview && review.begin(id, interview, lines),
     })
   }
 
@@ -282,6 +286,7 @@ function MainScreen({
   }
 
   function start() {
+    review.clear()
     const fluency: FluencySetup = { scenario, interview, personality: resolvePersonality(personality) }
     setPlayedAs(mode === 'fluency' ? fluency.personality : null)
     setLatencies([])
@@ -418,6 +423,16 @@ function MainScreen({
         {mode === 'topic' && !running && !selectedWord && (
           <TopicPicker topics={ordered} value={topic} onChange={changeTopic} />
         )}
+        {mode === 'fluency' && !running && !selectedWord && review.state && (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => review.setOpen(true)}
+            className="h-10 rounded-full px-3.5 text-sm font-medium underline underline-offset-4"
+          >
+            {review.state.status === 'loading' ? 'Writing your interview review…' : 'See your interview review'}
+          </button>
+        )}
         {mode === 'fluency' && !running && !selectedWord && cardCount > 0 && (
           <button
             type="button"
@@ -509,6 +524,12 @@ function MainScreen({
       {cardsOpen && cardCount > 0 && (
         <Suspense fallback={null}>
           <FeedbackSheet lines={lines} canRate={canRate} onRate={rate} onClose={closeCards} />
+        </Suspense>
+      )}
+
+      {review.open && review.state && (
+        <Suspense fallback={null}>
+          <ReviewSheet state={review.state} onRetry={review.retry} onClose={() => review.setOpen(false)} />
         </Suspense>
       )}
 

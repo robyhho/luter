@@ -71,6 +71,7 @@ const doc = {
 
 let lines: Line[] = []
 let rating = false
+let ended: Parameters<TutorEvents['ended']>[0][] = []
 const events: TutorEvents = {
   status() {},
   transcript: (l) => (lines = l),
@@ -82,6 +83,7 @@ const events: TutorEvents = {
   drift() {},
   saved() {},
   rating: (open) => (rating = open),
+  ended: (c) => ended.push(c),
 }
 
 beforeEach(() => {
@@ -89,6 +91,7 @@ beforeEach(() => {
   sessions.length = 0
   lines = []
   rating = false
+  ended = []
   store.clear()
   windowListeners.clear()
   documentListeners.clear()
@@ -381,6 +384,22 @@ describe('Tutor feedback cards', () => {
 
     tutor.rate(id, 'disagree')
     expect(lines.find((l) => l.id === id)?.verdict).toBe('agree')
+  })
+
+  it('hands an ended interview over for its written review, with the questions drawn', async () => {
+    const tutor = await fluency('interview')
+    await exchange()
+    tutor.stop()
+    expect(ended).toHaveLength(1)
+    expect(ended[0].lines.filter((l) => l.who === 'you')).toHaveLength(1)
+    expect(ended[0].interview?.questions).toHaveLength(6)
+    expect(ended[0].interview?.title).toMatch(/mid-level/)
+  })
+
+  it("doesn't hand over a conversation where the learner said nothing", async () => {
+    const tutor = await fluency('interview')
+    tutor.stop()
+    expect(ended).toEqual([])
   })
 
   it('saves without waiting when there are no cards', async () => {

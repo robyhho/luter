@@ -1,5 +1,6 @@
 import type { Mode, PlanWord, SessionPlan } from '../shared/api'
 import { topics as allTopics, type Topic } from '../shared/topics'
+import type { ReviewBrief } from './interview'
 import type { FluencySetup, Personality, ScenarioId } from './scenarios'
 
 /** The topics a learner can pick, in picker order. Basics is hidden: it's the glue every learner knows. */
@@ -76,6 +77,8 @@ const learner = 'a working-level English speaker whose first language is Mandari
 export interface Scene {
   system: string
   kickoff: string
+  /** Interviews: what the written review afterwards needs. */
+  review?: ReviewBrief
 }
 
 const scenes: Record<Exclude<ScenarioId, 'interview'>, Scene> = {

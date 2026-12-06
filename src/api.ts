@@ -11,6 +11,7 @@ import type {
   TranslateResponse,
 } from '../shared/api'
 import type { FeedbackRequest, FeedbackResponse } from '../shared/feedback'
+import type { InterviewReview, ReviewRequest } from '../shared/review'
 
 export const NOT_SIGNED_IN = 'Not signed in. Close and reopen the app to sign in again.'
 
@@ -73,6 +74,8 @@ export const translate = (text: string, from: Language, to: Language) =>
   request<TranslateResponse>('/api/translate', send('POST', { text, from, to } satisfies TranslateRequest))
 
 export const reviewTurn = (r: FeedbackRequest) => request<FeedbackResponse>('/api/feedback', send('POST', r))
+
+export const reviewInterview = (r: ReviewRequest) => request<InterviewReview>('/api/review', send('POST', r))
 
 /** A one-use Gemini Live token. The API key never reaches the browser. */
 export const fetchLiveToken = async () => (await request<{ token: string }>('/api/token', { method: 'POST' })).token

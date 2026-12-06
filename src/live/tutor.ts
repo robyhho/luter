@@ -4,6 +4,7 @@ import type { FeedbackCard } from '../../shared/feedback'
 import { fetchLiveToken, reviewTurn, saveSession, translate } from '../api'
 import { config } from '../config'
 import { fluencyScene, sessionPrompt, type SessionPrompt } from '../prompts'
+import type { ReviewBrief } from '../interview'
 import type { FluencySetup } from '../scenarios'
 import { bytesToBase64 } from '../audio/base64'
 import { startMic, type Mic, type MicChunk } from '../audio/mic'
@@ -69,6 +70,8 @@ export interface TutorEvents {
   drift(summary: DriftSummary): void
   /** A finished conversation reached the server. */
   saved(): void
+  /** A conversation with something the learner said has ended; interviews carry what their review needs. */
+  ended(conversation: { id: string; lines: Line[]; interview?: ReviewBrief }): void
   /** True while the last conversation's feedback cards can still be agreed or disagreed with before it's saved. */
   rating(open: boolean): void
 }
@@ -82,6 +85,7 @@ interface Conversation {
   translations: TranslationQueue
   drift: DriftWatch | null
   nudges: number
+  interview?: ReviewBrief
   /** Fluency mode outside interviews: reviews learner turns for feedback cards. */
   feedback: FeedbackQueue | null
   endedAt?: Date
@@ -228,6 +232,7 @@ export class Tutor {
       if (opts.fluency) this.events.log(`scenario ${opts.fluency.scenario}, ${opts.fluency.personality} tutor`)
       const scene = opts.mode === 'fluency' ? await fluencyScene(opts.fluency) : undefined
       if (ended()) return
+      conv.interview = scene?.review
       this.prompt = sessionPrompt(opts.mode, opts.topic, plan, scene)
       this.kickoff = this.prompt.kickoff
       await this.connect(token)
@@ -425,6 +430,7 @@ export class Tutor {
     }
     // Still held while the translations finish, so a flush can't send this record without them.
     sessionOutbox.put(save, true)
+    this.events.ended({ id: conv.record.id, lines: conv.lines, interview: conv.interview })
     const saving = (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined
       const background = Promise.all([conv.translations.idle(), conv.feedback?.idle()])

@@ -72,7 +72,7 @@ export function InterviewSheet({
             Interview practice
           </h2>
           <p className="text-sm text-muted-foreground">
-            A ten minute mock interview in English. Ask for feedback at the end.
+            A ten minute mock interview in English. When you end it, you get a written review of every answer.
           </p>
         </div>
 
