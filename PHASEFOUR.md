@@ -2,45 +2,104 @@
 
 Back to [PLAN.md](PLAN.md)
 
+## People problem
+
+After a session, nothing in the app tells either learner what they've learned or what to do next, and the only way to practise is another 10 minute voice conversation, which needs time and a quiet place. During a conversation, a small noise near the phone cuts the tutor off mid-sentence.
+
 ## Goal
 
-Both users can see what they have learned, revisit it outside a conversation, and the app is pleasant to use daily.
+Each learner opens the app and, on one screen, sees what they know and what to practise next, and can practise it in two minutes without starting a conversation. Conversations are only interrupted when the learner means to.
 
-This phase is deliberately loose. Reprioritise it using what phases 1 to 3 teach us.
+## Entry gate
 
-## Tasks
+Phase 4 measures itself on real use, so before its 14 day measuring window starts:
 
-### Progress
+- Phases 2 and 3 are deployed: remote migrations applied, the Worker deployed, and a few real sessions per learner confirm their "Done when".
+- Both learners have Access and have each done at least three sessions.
 
-- [ ] Topic strength view for the Mandarin learner
-- [ ] Word list with state, filterable by topic
-- [ ] Manual override: mark a word as known or not known
-- [ ] Session history with transcripts
+Building can start before the gate; the "Done when" window can't.
 
-### Review
+## Target finish
 
-- [ ] Quick review of weak words (see, hear, recall) without starting a conversation
-- [ ] Replay audio for a single word or line
-- [ ] Saved feedback cards for the English learner
+3 January 2027: about a week to build, then the 14 day window. If the entry gate slips, the finish moves with it.
 
-### Tutor quality
+## Scope
 
-- [ ] Tune how fast new words and topics are introduced, based on real usage
+Ranked by whether the goal fails without it. Everything outside "Must" waits until every "Must" is done.
+
+### Must
+
+#### Turn-taking: no accidental interruptions, and a hold to talk mode
+
+- [ ] While the tutor is speaking, the mic doesn't cut it off. The app stops sending mic audio while tutor audio is playing, and the learner interrupts on purpose by tapping the main button. Also set the Live API's start-of-speech sensitivity to low, so a cough or a tap on the table doesn't start a turn between the tutor's turns
+- [ ] A switch with two modes, remembered on the device and behind progressive disclosure next to the other session settings:
+  - Hands free (default): as now, with the protection above
+  - Hold to talk: hold the main button to speak and let go to send. Automatic voice detection is off and the app sends the Live API's activity start and end signals itself. Pressing while the tutor is speaking interrupts it
+- [ ] Both modes keep the one mic capture open for the whole session and only gate what is sent, because a second capture mutes the first on iOS
+- [ ] The main button says which mode it's in and what it's doing, in words: "Listening", "Hold to talk", "Tutor speaking, tap to interrupt"
+- [ ] Check the exact Live API field names and that `gemini-3.8-live` accepts them before building
+
+#### Home screen: one next step
+
+- [ ] One primary action that names what to do next and why, in words, for example "Review 8 words, 3 minutes" or "Talk about food, 2 new words". Review comes first when items are due, otherwise a conversation
+- [ ] Progress and history sit one tap away, not on the first screen
+
+#### Quick review, without a conversation
+
+- [ ] Five to ten items, about two minutes, due items first and then the weakest
+- [ ] Retrieval, not rereading: the learner recalls before the answer shows, then marks "Got it" or "Not yet". Two buttons, because finer grades add little for a beginner
+- [ ] Mandarin practises both directions, because practice in one direction only partly carries over to the other: hear the word and recall its meaning, then see the meaning and say the word
+- [ ] English practises the corrected phrases and idioms: see what was said, recall the better version
+- [ ] Audio for a single word or phrase, so "hear" works offline and costs nothing. Try the phone's built-in speech first and switch to a cached Gemini voice only if it sounds wrong
+- [ ] Results feed the existing vocabulary model as evidence, and a review counts as one session for decision 25, so a word still needs two separate days to become known
+- [ ] Each review is saved with its outcome, so the "Done when" numbers below can be read from D1
+
+#### Progress
+
+- [ ] Mandarin: topic strength, and a word list with state, filterable by topic
+- [ ] Mandarin: mark a word as known or not known by hand
+- [ ] English: looked-up words, corrected phrases and idioms, with the saved feedback cards and the interview reviews
+
+#### Session history
+
+- [ ] Past sessions with their transcripts, and the written review for interviews
+
+#### Poor signal
+
+- [ ] Losing the network mid-session never loses the transcript or the session: the app says what's happening in words, tries to reconnect, and saves through the outbox if it can't
+- [ ] Review and progress work offline from what was last loaded
+
+### Should
+
 - [ ] Slower speech option for Mandarin
-- [ ] Custom topics and scenarios
+- [ ] Tune how fast new words and topics are introduced, using the tutor turns' known share from real sessions
+- [ ] Replay audio for a whole tutor line in the transcript
+- [ ] First load under budget: the home screen doesn't wait on the Live SDK or the Pinyin library, loading them right after first paint
+- [ ] Decide free or paid from the window's numbers. If paid: a monthly budget alert in Google Cloud
 
-### Polish
+### Later, out of phase 4
 
-- [ ] Home screen: continue, pick a topic, or review
-- [ ] Faster first load (lazy load dictionaries)
-- [ ] Better handling of poor signal
-- [ ] Export your data
-
-### Decide
-
-- [ ] Review free tier experience and decide on paid
-- [ ] If paid: budget alert in Google Cloud
+- Custom topics and scenarios: wait until the built-in ones run out
+- Export your data: two users, and `wrangler d1 export` covers it meanwhile
 
 ## Done when
 
-- Each user can answer "what do I know and what should I practise next" from the app.
+Measured over the 14 days after release, for each learner.
+
+| # | Area | Done when | How we check |
+|---|---|---|---|
+| 1 | Task success | From the home screen, without help, the learner says what they know and what to practise next within 10 seconds, and the primary action starts that practice | Ask each learner at release and again at the end of the window |
+| 2 | Turn-taking | No tutor turn cut off by a noise the learner didn't mean, and each learner has tried both modes and chosen one | Interruption events in the debug log, and asking them |
+| 3 | Habit | Practice, a review or a session, on at least 7 of the 14 days | Saved sessions and reviews in D1 |
+| 4 | Review strength | At least 100 reviews, with 80 to 95% of due items marked "Got it". Lower means the gaps are too long, higher means they're too short | Saved review outcomes in D1 |
+| 5 | Tutor level | Mandarin: the median tutor turn has at least 95% of its words known, the share research gives for comfortable listening | `turns.known_share` in D1 |
+| 6 | Signal | No session lost; turning on airplane mode mid-session ends with the session saved and the app saying so | Saved sessions, and one airplane mode test on the phone |
+| 7 | Speed | On the iPhone over throttled 4G: the home screen paints within 2.5 s and responds to taps within 200 ms, web.dev's "good" thresholds. First-load JavaScript is 150 KB gzipped or less, from 182 KB on 6 December | Safari Web Inspector and a production build |
+| 8 | Cost | Free or paid decided and written into PROJECT.md, with the window's count of sessions the free tier refused | The refusal message count in the debug log |
+
+## Why these choices
+
+- Review scheduling stays on the existing state and strength model with growing gaps between reviews. FSRS predicts recall better than SM-2 style schedules but needs months of review history per learner to tune; revisit it once there are a few hundred reviews each.
+- The 80 to 95% band brackets the 90% target that spaced repetition tools default to.
+- The 95% known share comes from van Zeeland and Schmitt (2013), who found 95% coverage enough for good listening comprehension in a second language.
+- The "Done when" uses Google's HEART framework: a few goals, each with a signal and a number, covering task success, engagement and retention.
