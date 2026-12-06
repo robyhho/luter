@@ -21,6 +21,13 @@ export const config = {
   voices: ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'],
   defaultVoice: { topic: 'Kore', fluency: 'Puck' } as Record<Mode, string>,
 
+  // Checked 6 Dec 2026: on gemini-3.8-live, speechConfig.languageCode (BCP-47) sets the voice's language and
+  // accent. Without it every prebuilt voice is conditioned on en-US, which can override "British accent" in
+  // the prompt; no prebuilt voice is British by itself. The 2.5 native audio models reject the field, and
+  // the docs don't say for 3.1 flash live, so it's only sent to the models listed here.
+  voiceLanguage: { fluency: 'en-GB' } as Partial<Record<Mode, string>>,
+  voiceLanguageModels: ['gemini-3.8-live'],
+
   // Hints for transcribing the learner. Remove a code if setup ever rejects it.
   transcriptionLanguages: {
     topic: ['zh-CN', 'en-GB'],

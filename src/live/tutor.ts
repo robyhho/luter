@@ -285,13 +285,16 @@ export class Tutor {
     this.ready = false
     const ai = new GoogleGenAI({ apiKey: await token, httpOptions: { apiVersion: config.apiVersion } })
     if (attempt !== this.attempt) return
-    this.events.log(`connecting to ${opts.model} with voice ${opts.voice}${handle ? ', resuming' : ''}`)
+    const languageCode = config.voiceLanguageModels.includes(opts.model) ? config.voiceLanguage[opts.mode] : undefined
+    this.events.log(
+      `connecting to ${opts.model} with voice ${opts.voice}${languageCode ? ` (${languageCode})` : ''}${handle ? ', resuming' : ''}`,
+    )
     const session = await ai.live.connect({
       model: opts.model,
       config: {
         responseModalities: [Modality.AUDIO],
         systemInstruction: this.prompt!.system,
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: opts.voice } } },
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: opts.voice } }, languageCode },
         inputAudioTranscription: { languageCodes: config.transcriptionLanguages[opts.mode] },
         outputAudioTranscription: {},
         realtimeInputConfig: {
