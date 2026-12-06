@@ -1,15 +1,27 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Hand, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
-import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
-import type { FluencyPlan } from '../shared/english'
+import { Check, ChevronDown, ChevronRight, Hand, Layers, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
+import type { Me, Mode, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
+import type { FluencyPlan, ItemKind } from '../shared/english'
 import { config } from './config'
-import { getFluencyPlan, getMe, getPlan, getTopics, putProfile, saveSession } from './api'
+import { getFluencyPlan, getMe, getPlan, getProgress, getTopics, putProfile, saveQuickReview, saveSession } from './api'
 import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
 import { Tutor, type AudioTap, type Line, type Status, type TurnTaking } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
-import { sessionOutbox } from './live/outbox'
+import { reviewOutbox, sessionOutbox } from './live/outbox'
 import type { LookedUp } from './live/record'
 import { useInterviewReview } from './review/use-review'
+import { useQuickReview } from './quick-review/use-quick-review'
+import { unlockSpeech } from './quick-review/speech'
+import {
+  cachedEnglishCounts,
+  englishCounts,
+  englishKnowLine,
+  homeSteps,
+  mandarinKnowLine,
+  rememberEnglishCounts,
+  type EnglishCounts,
+  type Step,
+} from './home'
 import { Button } from '@/components/ui/button'
 import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer'
 import {
@@ -46,13 +58,15 @@ const Onboarding = lazy(() => import('./onboarding'))
 const FeedbackCard = lazy(() => import('./feedback/feedback-card'))
 const FeedbackSheet = lazy(() => import('./feedback/feedback-sheet'))
 const ReviewSheet = lazy(() => import('./review/review-sheet'))
+const QuickReviewScreen = lazy(() => import('./quick-review/review-screen'))
+const ProgressSheet = lazy(() => import('./progress/progress-sheet'))
 
 /** Start never waits longer than this for a plan that's still loading; it uses the topic's core words, or nothing from earlier English sessions, instead. */
 const PLAN_WAIT_MS = 4000
 
 type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'ready' | 'speaking' | 'paused' | 'error'
 
-const topicHint = 'Pick a topic below. Your tutor speaks first: answer in Mandarin, or in English if you get stuck.'
+const topicHint = 'Your tutor speaks first: answer in Mandarin, or in English if you get stuck. Headphones help.'
 
 export function App() {
   const [cache] = useState(cachedProfile)
@@ -168,6 +182,13 @@ function MainScreen({
   const lookedUpRef = useRef<{ word: string; words: LookedUp[] } | null>(null)
   const tutorRef = useRef<Tutor | null>(null)
   const Text = mode === 'fluency' ? EnglishLine : LineText
+  // What the next conversation brings, for the home screen's words; null until its plan has loaded.
+  const [planNews, setPlanNews] = useState<{ topic: string; newWords: number } | null>(null)
+  const [resurfaced, setResurfaced] = useState<ItemKind[] | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [progressOpen, setProgressOpen] = useState(false)
+  // Topic, scenario and personality pickers, behind a link so the first screen has one thing to press.
+  const [choosing, setChoosing] = useState(false)
 
   // The learner's vocabulary or topics changed, so the plan fetched before is out of date.
   const refreshPlan = useCallback(() => {
@@ -175,6 +196,9 @@ function MainScreen({
     fluencyPlanRef.current = null
     setPlanVersion((v) => v + 1)
   }, [])
+  const quick = useQuickReview(mode, planVersion)
+  const counts = useEnglishCounts(mode, planVersion)
+  const { pendingChanged } = quick
 
   if (!tutorRef.current) {
     tutorRef.current = new Tutor({
@@ -212,7 +236,10 @@ function MainScreen({
   // foreground and when the network returns, since a home screen app can stay open for days.
   useEffect(() => {
     const flush = (refresh: boolean) =>
-      void sessionOutbox.flush(saveSession).then((sent) => (sent || refresh) && refreshPlan())
+      void Promise.all([sessionOutbox.flush(saveSession), reviewOutbox.flush(saveQuickReview)]).then(([session, review]) => {
+        if (review) pendingChanged()
+        if (session || review || refresh) refreshPlan()
+      })
     // Coming back is also a new day for strength decay, so the plan is fetched again either way.
     const onVisible = () => document.visibilityState === 'visible' && flush(true)
     const onOnline = () => flush(false)
@@ -223,26 +250,36 @@ function MainScreen({
       document.removeEventListener('visibilitychange', onVisible)
       removeEventListener('online', onOnline)
     }
-  }, [refreshPlan])
+  }, [refreshPlan, pendingChanged])
 
   function currentPlan(id: string): Promise<SessionPlan | null> {
     if (planRef.current?.topic === id) return planRef.current.plan
-    const plan = getPlan(id).catch((err) => {
-      console.warn('[luter] plan', err)
-      if (planRef.current?.plan === plan) planRef.current = null // so the next Start tries again
-      return null
-    })
+    const plan = getPlan(id)
+      .then((p) => {
+        setPlanNews({ topic: id, newWords: p.newWords.length })
+        return p
+      })
+      .catch((err) => {
+        console.warn('[luter] plan', err)
+        if (planRef.current?.plan === plan) planRef.current = null // so the next Start tries again
+        return null
+      })
     planRef.current = { topic: id, plan }
     return plan
   }
 
   function currentFluencyPlan(): Promise<FluencyPlan | null> {
     if (fluencyPlanRef.current) return fluencyPlanRef.current
-    const plan = getFluencyPlan().catch((err) => {
-      console.warn('[luter] fluency plan', err)
-      if (fluencyPlanRef.current === plan) fluencyPlanRef.current = null // so the next Start tries again
-      return null
-    })
+    const plan = getFluencyPlan()
+      .then((p) => {
+        setResurfaced(p.items.map((i) => i.kind))
+        return p
+      })
+      .catch((err) => {
+        console.warn('[luter] fluency plan', err)
+        if (fluencyPlanRef.current === plan) fluencyPlanRef.current = null // so the next Start tries again
+        return null
+      })
     fluencyPlanRef.current = plan
     return plan
   }
@@ -335,6 +372,7 @@ function MainScreen({
   }
 
   function start() {
+    setChoosing(false)
     review.clear()
     const fluency: FluencySetup = { scenario, interview, personality: resolvePersonality(personality) }
     setPlayedAs(mode === 'fluency' ? fluency.personality : null)
@@ -376,6 +414,31 @@ function MainScreen({
   }
 
   const isHoldKey = (key: string) => key === ' ' || key === 'Enter'
+
+  const steps = homeSteps({
+    mode,
+    review: quick.review,
+    topicLabel: topicLabel ?? null,
+    newWords: planNews?.topic === topic ? planNews.newWords : null,
+    scenario,
+    interview,
+    resurfaced,
+  })
+  // With review first, the conversation is always the other option.
+  const talk = steps.primary.kind === 'talk' ? steps.primary : steps.secondary!
+  const knowLine = mode === 'topic' ? mandarinKnowLine(ordered) : englishKnowLine(counts)
+
+  function act(step: Step) {
+    if (step.kind === 'talk') return start()
+    unlockSpeech()
+    setChoosing(false)
+    setReviewOpen(true)
+  }
+
+  function closeQuickReview() {
+    setReviewOpen(false)
+    pendingChanged()
+  }
 
   function report() {
     return [
@@ -481,9 +544,6 @@ function MainScreen({
       </Conversation>
 
       <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-        {mode === 'topic' && !running && !selectedWord && (
-          <TopicPicker topics={ordered} value={topic} onChange={changeTopic} />
-        )}
         {mode === 'fluency' && !running && !selectedWord && review.state && (
           <button
             type="button"
@@ -504,16 +564,29 @@ function MainScreen({
             {cardCount === 1 ? 'See your suggestion' : `See your ${cardCount} suggestions`}
           </button>
         )}
-        {mode === 'fluency' && !running && !selectedWord && (
-          <ScenarioPicker
-            value={scenario}
-            interview={interview}
-            onChange={changeScenario}
-            onEditInterview={() => setInterviewOpen(true)}
-          />
-        )}
-        {mode === 'fluency' && !running && !selectedWord && (
-          <PersonalityPicker value={personality} onChange={changePersonality} />
+        {!running && !selectedWord && choosing && (
+          <div className="flex w-full flex-col items-center gap-2">
+            {mode === 'topic' ? (
+              <TopicPicker
+                topics={ordered}
+                value={topic}
+                onChange={(id) => {
+                  changeTopic(id)
+                  setChoosing(false)
+                }}
+              />
+            ) : (
+              <>
+                <ScenarioPicker
+                  value={scenario}
+                  interview={interview}
+                  onChange={changeScenario}
+                  onEditInterview={() => setInterviewOpen(true)}
+                />
+                <PersonalityPicker value={personality} onChange={changePersonality} />
+              </>
+            )}
+          </div>
         )}
         {selectedWord && (
           <Suspense fallback={null}>
@@ -534,80 +607,104 @@ function MainScreen({
             />
           </Suspense>
         )}
-        <BarVisualizer
-          state={visualiserState(phase, speaking)}
-          mediaStream={tap?.stream}
-          audioContext={tap?.context}
-          barCount={9}
-          minHeight={12}
-          centerAlign
-          className={`h-10 max-w-48 rounded-none bg-transparent p-0 transition-opacity ${running ? '' : 'opacity-15'}`}
-          aria-hidden
-        />
-        <p
-          role="status"
-          className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
-        >
-          {statusText(phase, detail, speaking, hold)}
-        </p>
-        {/* Three columns keep the main button centred whether or not End is showing. */}
-        <div className="mt-1 grid w-full max-w-xs grid-cols-[1fr_auto_1fr] items-center">
-          <Button
-            size="icon-lg"
-            variant={hold && running ? (holding ? 'default' : 'secondary') : running && !paused ? 'secondary' : 'default'}
-            className={`col-start-2 size-20 rounded-full shadow-sm select-none [-webkit-touch-callout:none] [&_svg:not([class*='size-'])]:size-7 ${holdable ? 'touch-none' : ''}`}
-            aria-label={mainLabel(phase, running, hold)}
-            disabled={phase === 'connecting' || phase === 'reconnecting'}
-            onClick={mainAction}
-            onPointerDown={
-              holdable
-                ? (e) => {
-                    if (e.button !== 0) return
-                    // Keeps the release coming here even if the thumb slides off the button.
-                    e.currentTarget.setPointerCapture(e.pointerId)
-                    press()
-                  }
-                : undefined
-            }
-            onPointerUp={holdable ? release : undefined}
-            onPointerCancel={holdable ? release : undefined}
-            onKeyDown={
-              holdable
-                ? (e) => {
-                    if (!isHoldKey(e.key)) return
-                    e.preventDefault()
-                    if (!e.repeat) press()
-                  }
-                : undefined
-            }
-            onKeyUp={holdable ? (e) => isHoldKey(e.key) && release() : undefined}
-            onBlur={holdable && holding ? release : undefined}
-            onContextMenu={holdable ? (e) => e.preventDefault() : undefined}
-          >
-            {phase === 'connecting' || phase === 'reconnecting' ? (
-              <LoaderCircle className="animate-spin" />
-            ) : hold && running ? (
-              <Mic />
-            ) : phase === 'speaking' ? (
-              <Hand />
-            ) : running && !paused ? (
-              <Pause className="fill-current" />
-            ) : (
-              <Mic />
-            )}
-          </Button>
-          {running && (
-            <Button
-              size="icon-lg"
-              variant="ghost"
-              className="size-12 justify-self-center rounded-full text-muted-foreground"
-              aria-label="End conversation"
-              onClick={() => tutorRef.current?.stop()}
+        {running ? (
+          <>
+            <BarVisualizer
+              state={visualiserState(phase, speaking)}
+              mediaStream={tap?.stream}
+              audioContext={tap?.context}
+              barCount={9}
+              minHeight={12}
+              centerAlign
+              className="h-10 max-w-48 rounded-none bg-transparent p-0"
+              aria-hidden
+            />
+            <p
+              role="status"
+              className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
             >
-              <Square className="size-4 fill-current" />
-            </Button>
-          )}
-        </div>
+              {statusText(phase, detail, speaking, hold)}
+            </p>
+            {/* Three columns keep the main button centred whether or not End is showing. */}
+            <div className="mt-1 grid w-full max-w-xs grid-cols-[1fr_auto_1fr] items-center">
+              <Button
+                size="icon-lg"
+                variant={hold && running ? (holding ? 'default' : 'secondary') : running && !paused ? 'secondary' : 'default'}
+                className={`col-start-2 size-20 rounded-full shadow-sm select-none [-webkit-touch-callout:none] [&_svg:not([class*='size-'])]:size-7 ${holdable ? 'touch-none' : ''}`}
+                aria-label={mainLabel(phase, running, hold)}
+                disabled={phase === 'connecting' || phase === 'reconnecting'}
+                onClick={mainAction}
+                onPointerDown={
+                  holdable
+                    ? (e) => {
+                        if (e.button !== 0) return
+                        // Keeps the release coming here even if the thumb slides off the button.
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                        press()
+                      }
+                    : undefined
+                }
+                onPointerUp={holdable ? release : undefined}
+                onPointerCancel={holdable ? release : undefined}
+                onKeyDown={
+                  holdable
+                    ? (e) => {
+                        if (!isHoldKey(e.key)) return
+                        e.preventDefault()
+                        if (!e.repeat) press()
+                      }
+                    : undefined
+                }
+                onKeyUp={holdable ? (e) => isHoldKey(e.key) && release() : undefined}
+                onBlur={holdable && holding ? release : undefined}
+                onContextMenu={holdable ? (e) => e.preventDefault() : undefined}
+              >
+                {phase === 'connecting' || phase === 'reconnecting' ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : hold && running ? (
+                  <Mic />
+                ) : phase === 'speaking' ? (
+                  <Hand />
+                ) : running && !paused ? (
+                  <Pause className="fill-current" />
+                ) : (
+                  <Mic />
+                )}
+              </Button>
+              <Button
+                size="icon-lg"
+                variant="ghost"
+                className="size-12 justify-self-center rounded-full text-muted-foreground"
+                aria-label="End conversation"
+                onClick={() => tutorRef.current?.stop()}
+              >
+                <Square className="size-4 fill-current" />
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            {(phase === 'error' || detail) && (
+              <p
+                role="status"
+                className={`max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
+              >
+                {statusText(phase, detail, speaking, hold)}
+              </p>
+            )}
+            <Home
+              knowLine={selectedWord ? null : knowLine}
+              primary={steps.primary}
+              secondary={selectedWord ? null : steps.secondary}
+              offline={quick.offline && steps.primary.kind === 'review'}
+              choosing={choosing}
+              changeLabel={selectedWord ? null : mode === 'topic' ? 'Change topic' : 'Change practice'}
+              onAct={act}
+              onChange={() => setChoosing((c) => !c)}
+              onProgress={() => setProgressOpen(true)}
+            />
+          </>
+        )}
       </footer>
 
       {cardsOpen && cardCount > 0 && (
@@ -619,6 +716,28 @@ function MainScreen({
       {review.open && review.state && (
         <Suspense fallback={null}>
           <ReviewSheet state={review.state} onRetry={review.retry} onClose={() => review.setOpen(false)} />
+        </Suspense>
+      )}
+
+      {reviewOpen && quick.review && (
+        <Suspense fallback={null}>
+          <QuickReviewScreen
+            items={quick.review.items}
+            offline={quick.offline}
+            talkTitle={talk.title}
+            onSaved={refreshPlan}
+            onClose={closeQuickReview}
+            onTalk={() => {
+              closeQuickReview()
+              start()
+            }}
+          />
+        </Suspense>
+      )}
+
+      {progressOpen && (
+        <Suspense fallback={null}>
+          <ProgressSheet mode={mode} initialTab="progress" onClose={() => setProgressOpen(false)} />
         </Suspense>
       )}
 
@@ -646,6 +765,108 @@ function MainScreen({
       />
     </div>
   )
+}
+
+/**
+ * The idle home screen: what the learner knows, one primary action that says what to do next and why, and
+ * everything else a smaller tap away.
+ */
+function Home({
+  knowLine,
+  primary,
+  secondary,
+  offline,
+  choosing,
+  changeLabel,
+  onAct,
+  onChange,
+  onProgress,
+}: {
+  knowLine: string | null
+  primary: Step
+  secondary: Step | null
+  /** The review comes from cards saved on the device. */
+  offline: boolean
+  choosing: boolean
+  changeLabel: string | null
+  onAct(step: Step): void
+  onChange(): void
+  onProgress(): void
+}) {
+  const Icon = primary.kind === 'review' ? Layers : Mic
+  return (
+    <div className="flex w-full max-w-sm flex-col gap-2">
+      {knowLine !== null && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={onProgress}
+          className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left transition-colors hover:bg-muted"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">{knowLine}</span>
+            <span className="block text-xs text-muted-foreground">Progress and history</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </button>
+      )}
+      <Button className="h-auto min-h-16 w-full flex-col gap-0.5 rounded-full px-6 py-2.5 whitespace-normal shadow-sm" onClick={() => onAct(primary)}>
+        <span className="flex items-center gap-2 text-base font-semibold">
+          <Icon className="size-5" aria-hidden />
+          {primary.title}
+        </span>
+        <span className="text-sm font-normal opacity-75">
+          {primary.detail}
+          {offline && ', from cards saved earlier'}
+        </span>
+      </Button>
+      {(secondary || changeLabel) && (
+        <div className="flex flex-wrap items-center justify-center gap-x-4">
+          {secondary && (
+            <button
+              type="button"
+              onClick={() => onAct(secondary)}
+              className="min-h-11 rounded-full px-2 text-sm font-medium underline underline-offset-4"
+            >
+              Or {secondary.title.charAt(0).toLowerCase() + secondary.title.slice(1)}
+            </button>
+          )}
+          {changeLabel && (
+            <button
+              type="button"
+              aria-expanded={choosing}
+              onClick={onChange}
+              className="min-h-11 rounded-full px-2 text-sm text-muted-foreground underline-offset-4 hover:underline"
+            >
+              {choosing ? 'Done' : changeLabel}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** For fluency mode's line about what the learner knows; kept on the device so it shows at once and offline. */
+function useEnglishCounts(mode: Mode, version: number): EnglishCounts | null {
+  const [counts, setCounts] = useState(cachedEnglishCounts)
+  useEffect(() => {
+    if (mode !== 'fluency') return
+    let current = true
+    getProgress().then(
+      (p) => {
+        if (!current || p.mode !== 'fluency') return
+        const c = englishCounts(p.items)
+        setCounts(c)
+        rememberEnglishCounts(c)
+      },
+      (err) => console.warn('[luter] english counts', err),
+    )
+    return () => {
+      current = false
+    }
+  }, [mode, version])
+  return counts
 }
 
 /** The tutor line in the support language, hidden until asked for so it doesn't replace listening. */

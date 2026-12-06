@@ -1,4 +1,4 @@
-import type { SessionSave } from '../../shared/api'
+import type { QuickReviewSave, SessionSave } from '../../shared/api'
 import { HttpError } from '../api'
 
 const KEY = 'luter.outbox'
@@ -16,25 +16,28 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void
 }
 
-export interface OutboxEntry {
-  save: SessionSave
+export interface OutboxEntry<T = SessionSave> {
+  save: T
   /** False for a record taken mid-conversation when the page was hidden. */
   final: boolean
   attempts: number
 }
 
 /**
- * Sessions waiting to reach the server, kept in localStorage so a failed save or a closed app loses nothing.
- * The server saves a session id only once, so a partial record must never be sent ahead of the final one:
+ * Saves waiting to reach the server, sessions and quick reviews each under their own key, kept in localStorage
+ * so a failed save or a closed app loses nothing. The server saves an id only once, so a partial record must never be sent ahead of the final one:
  * a final record always replaces a partial one, a partial never replaces a final, and the final is written
  * here before it's sent. A conversation still going on in this page is held, so a flush can't send its
  * partial record ahead of the final one.
  */
-export class Outbox {
+export class Outbox<T extends { id: string } = SessionSave> {
   private held = new Set<string>()
   private flushing: Promise<boolean> | null = null
 
-  constructor(private store: KeyValueStore) {}
+  constructor(
+    private store: KeyValueStore,
+    private key = KEY,
+  ) {}
 
   hold(id: string): void {
     this.held.add(id)
@@ -44,16 +47,16 @@ export class Outbox {
     this.held.delete(id)
   }
 
-  entries(): OutboxEntry[] {
+  entries(): OutboxEntry<T>[] {
     try {
-      const parsed: unknown = JSON.parse(this.store.getItem(KEY) ?? '[]')
-      return Array.isArray(parsed) ? (parsed as OutboxEntry[]) : []
+      const parsed: unknown = JSON.parse(this.store.getItem(this.key) ?? '[]')
+      return Array.isArray(parsed) ? (parsed as OutboxEntry<T>[]) : []
     } catch {
       return []
     }
   }
 
-  put(save: SessionSave, final: boolean): void {
+  put(save: T, final: boolean): void {
     const entries = this.entries()
     const i = entries.findIndex((e) => e.save.id === save.id)
     if (i >= 0 && entries[i].final && !final) return
@@ -64,7 +67,7 @@ export class Outbox {
   }
 
   /** Saves a finished session and releases it, leaving it here to retry if that fails. True once the server has it. */
-  async send(save: SessionSave, post: (s: SessionSave) => Promise<unknown>): Promise<boolean> {
+  async send(save: T, post: (s: T) => Promise<unknown>): Promise<boolean> {
     this.put(save, true)
     try {
       return await this.attempt(save, post)
@@ -74,12 +77,12 @@ export class Outbox {
   }
 
   /** Retries everything waiting and not held, one at a time. True if any of it reached the server. */
-  flush(post: (s: SessionSave) => Promise<unknown>): Promise<boolean> {
+  flush(post: (s: T) => Promise<unknown>): Promise<boolean> {
     this.flushing ??= this.flushAll(post).finally(() => (this.flushing = null))
     return this.flushing
   }
 
-  private async flushAll(post: (s: SessionSave) => Promise<unknown>): Promise<boolean> {
+  private async flushAll(post: (s: T) => Promise<unknown>): Promise<boolean> {
     let sent = false
     for (const { save: { id } } of this.entries()) {
       // Read again: a final record may have replaced a partial one while earlier entries were sending.
@@ -89,13 +92,13 @@ export class Outbox {
     return sent
   }
 
-  private async attempt(save: SessionSave, post: (s: SessionSave) => Promise<unknown>): Promise<boolean> {
+  private async attempt(save: T, post: (s: T) => Promise<unknown>): Promise<boolean> {
     try {
       await post(save)
       this.write(this.entries().filter((e) => e.save.id !== save.id))
       return true
     } catch (err) {
-      console.warn('[luter] session save failed', save.id, err)
+      console.warn('[luter] save failed', this.key, save.id, err)
       if (!refused(err)) return false
       const entries = this.entries()
       const entry = entries.find((e) => e.save.id === save.id)
@@ -105,9 +108,9 @@ export class Outbox {
     }
   }
 
-  private write(entries: OutboxEntry[]): void {
+  private write(entries: OutboxEntry<T>[]): void {
     try {
-      this.store.setItem(KEY, JSON.stringify(entries))
+      this.store.setItem(this.key, JSON.stringify(entries))
     } catch {
       // Storage blocked or full: the save is only lost if the send fails too.
     }
@@ -115,7 +118,11 @@ export class Outbox {
 }
 
 // Read lazily: touching localStorage can throw when storage is blocked, which Outbox already absorbs.
-export const sessionOutbox = new Outbox({
+const local: KeyValueStore = {
   getItem: (key) => localStorage.getItem(key),
   setItem: (key, value) => localStorage.setItem(key, value),
-})
+}
+
+export const sessionOutbox = new Outbox(local)
+
+export const reviewOutbox = new Outbox<QuickReviewSave>(local, 'luter.reviewOutbox')

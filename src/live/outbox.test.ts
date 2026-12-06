@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SessionSave } from '../../shared/api'
-import { HttpError, NetworkError, SignedOutError, saveSession } from '../api'
+import type { QuickReviewSave, SessionSave } from '../../shared/api'
+import { HttpError, NetworkError, SignedOutError, saveQuickReview, saveSession } from '../api'
 import { MAX_SEND_ATTEMPTS, Outbox, type KeyValueStore } from './outbox'
 import { addLookups, buildSave, newRecord } from './record'
 
@@ -231,5 +231,36 @@ describe('saving a conversation', () => {
       ],
       lookups: [{ word: '筷子', kind: 'explain', at: '2026-12-05T10:01:05.000Z', pinyin: 'kuài zi', gloss: 'chopsticks' }],
     })
+  })
+})
+
+describe('saving a quick review', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps reviews apart from sessions, posts them to /api/quick-review and retries until the server has them', async () => {
+    const store = memory()
+    const sessions = new Outbox(store)
+    const reviews = new Outbox<QuickReviewSave>(store, 'luter.reviewOutbox')
+    const review: QuickReviewSave = {
+      id: '1c2d3e4f-5a6b-4e2f-9a8b-0b7e3f5a3c1d',
+      startedAt: '2026-12-06T09:00:00.000Z',
+      endedAt: '2026-12-06T09:02:00.000Z',
+      results: [
+        { kind: 'word', id: 3, direction: 'hear_meaning', outcome: 'got', due: true, shownAt: '2026-12-06T09:00:00.000Z', answeredAt: '2026-12-06T09:00:09.000Z' },
+      ],
+    }
+    sessions.put(save('a'), true)
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(new Response('{"saved":true}'))
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(reviews.send(review, saveQuickReview)).resolves.toBe(false)
+    expect(reviews.entries()).toEqual([{ save: review, final: true, attempts: 0 }])
+    expect(sessions.entries().map((e) => e.save.id)).toEqual(['a'])
+
+    await expect(reviews.flush(saveQuickReview)).resolves.toBe(true)
+    expect(reviews.entries()).toEqual([])
+    expect(sessions.entries().map((e) => e.save.id)).toEqual(['a'])
+    expect(fetch.mock.calls[1][0]).toBe('/api/quick-review')
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(review)
   })
 })
