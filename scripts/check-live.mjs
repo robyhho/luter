@@ -135,6 +135,7 @@ async function openSession(realtimeInputConfig) {
   return {
     ready,
     outcome: () => (ready ? 'OK, setupComplete' : closed || 'TIMEOUT (no setupComplete in 10s)'),
+    state: () => closed || 'session still open',
     send: (realtimeInput) => ws.send(JSON.stringify({ realtimeInput })),
     waitFor,
     close: () => ws.close(),
@@ -153,31 +154,43 @@ async function turnTaking() {
     line('hands free: low start-of-speech sensitivity', free.outcome())
     free.close()
 
-    const hold = await openSession({ automaticActivityDetection: { disabled: true } })
-    line('hold to talk: automatic activity detection off', hold.outcome())
-    if (hold.ready) {
-      hold.send({ text: 'Say hello in one short sentence.' })
-      const alone = await hold.waitFor(audio, 8000)
-      line('  text on its own gets an answer', alone ? 'yes' : 'no, it needs activity signals')
-      if (alone) await hold.waitFor(turnDone, 15000)
+    // Each step gets its own session, so a step that leaves the session stuck can't fail the ones after it.
+    const hold = () => openSession({ automaticActivityDetection: { disabled: true } })
+    const hello = { text: 'Say hello in one short sentence.' }
+    const goodbye = { text: 'Say goodbye in one short sentence.' }
 
-      hold.send({ activityStart: {} })
-      hold.send({ text: 'Count slowly from one to thirty, one number per sentence.' })
-      hold.send({ activityEnd: {} })
-      const bracketed = await hold.waitFor(audio, 8000)
-      line('  text between activityStart and activityEnd', bracketed ? 'answered' : 'no answer')
-      if (bracketed) await hold.waitFor(turnDone, 15000)
+    let s = await hold()
+    line('hold to talk: automatic activity detection off', s.outcome())
+    if (s.ready) {
+      s.send(hello)
+      line('  text on its own gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
+      s.close()
 
-      hold.send({ text: 'Count slowly from one to thirty, one number per sentence.' })
-      const long = await hold.waitFor(audio, 8000)
-      if (long) {
-        hold.send({ activityStart: {} })
-        const cut = await hold.waitFor((m) => m.serverContent?.interrupted, 5000)
-        line('  activityStart mid-answer interrupts it', cut ? 'yes, interrupted' : 'no interrupted (the answer may have finished first)')
-        hold.send({ activityEnd: {} })
+      s = await hold()
+      s.send({ text: 'Count slowly from one to thirty, one number per sentence.' })
+      if (await s.waitFor(audio, 10000)) {
+        s.send({ activityStart: {} })
+        const cut = await s.waitFor((m) => m.serverContent?.interrupted, 5000)
+        line('  activityStart mid-answer interrupts it', cut ? 'yes, interrupted' : `no interrupted in 5s (${s.state()})`)
+        // A press with no speech, as a quick tap on the button sends.
+        s.send({ activityEnd: {} })
+        await s.waitFor(turnDone, 4000)
+        s.send(goodbye)
+        line('  text after that empty activity gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
+      } else {
+        line('  activityStart mid-answer interrupts it', `not tried, the count got no answer (${s.state()})`)
       }
+      s.close()
+
+      s = await hold()
+      s.send({ activityStart: {} })
+      s.send(hello)
+      s.send({ activityEnd: {} })
+      line('  text between activityStart and activityEnd', (await s.waitFor(audio, 10000)) ? 'answered' : `no answer (${s.state()})`)
+      s.send(goodbye)
+      line('  plain text after that gets an answer', (await s.waitFor(audio, 10000)) ? 'yes' : `no (${s.state()})`)
     }
-    hold.close()
+    s.close()
   } catch (e) {
     line('turn-taking check', `FAILED ${e.message}`)
   }
