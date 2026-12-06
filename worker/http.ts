@@ -17,6 +17,9 @@ export function json(data: unknown, status = 200, headers: Record<string, string
 /** Longest topic id any route accepts. */
 export const MAX_TOPIC_ID = 40
 
+/** Ids the browser makes for sessions and reviews. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function bad(message: string): never {
   throw new HttpError(400, message)
 }

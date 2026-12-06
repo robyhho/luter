@@ -49,6 +49,8 @@ After that, `npm run deploy` is all you need. When a change adds a migration, ru
 
 Phase 3 adds three migrations (`0002_feedback_cards`, `0003_interview_reviews`, `0004_english_items`), so run `npm run db:migrate:remote` before its first deploy. It needs no new secrets: feedback cards and interview reviews use the same `GEMINI_API_KEY`.
 
+Phase 4 adds one migration (`0005_quick_reviews`), so run `npm run db:migrate:remote` before its first deploy.
+
 ## Install on the iPhone
 
 Open the workers.dev URL in Safari, sign in with the email code, then Share → Add to Home Screen. Open Luter from the home screen, allow the mic, press Start.

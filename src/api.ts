@@ -3,12 +3,19 @@ import type {
   Language,
   Me,
   ProfileUpdate,
+  Progress,
+  QuickReview,
+  QuickReviewSave,
+  SessionDetail,
+  SessionHistory,
   SessionPlan,
   SessionSave,
   SessionSaved,
   TopicSummary,
   TranslateRequest,
   TranslateResponse,
+  WordMark,
+  WordMarked,
 } from '../shared/api'
 import type { FluencyPlan } from '../shared/english'
 import type { FeedbackRequest, FeedbackResponse } from '../shared/feedback'
@@ -79,6 +86,22 @@ export const translate = (text: string, from: Language, to: Language) =>
 export const reviewTurn = (r: FeedbackRequest) => request<FeedbackResponse>('/api/feedback', send('POST', r))
 
 export const reviewInterview = (r: ReviewRequest) => request<InterviewReview>('/api/review', send('POST', r))
+
+export const getQuickReview = () => request<QuickReview>('/api/quick-review')
+
+/** Idempotent on the review's id, so the outbox can retry it. */
+export const saveQuickReview = (review: QuickReviewSave) => request<SessionSaved>('/api/quick-review', send('POST', review))
+
+export const getProgress = () => request<Progress>('/api/progress')
+
+export const markWord = (wordId: number, known: boolean) =>
+  request<WordMarked>('/api/word-state', send('PUT', { wordId, known } satisfies WordMark))
+
+/** Newest first; pass the last page's nextBefore for the next one. */
+export const getHistory = (before?: string) =>
+  request<SessionHistory>(before ? `/api/history?before=${encodeURIComponent(before)}` : '/api/history')
+
+export const getSessionDetail = (id: string) => request<SessionDetail>(`/api/history/session?id=${encodeURIComponent(id)}`)
 
 /** A one-use Gemini Live token. The API key never reaches the browser. */
 export const fetchLiveToken = async () => (await request<{ token: string }>('/api/token', { method: 'POST' })).token

@@ -1,9 +1,12 @@
 import { findOrCreateUser, identify, type UserRow } from './access'
 import type { Env } from './env'
 import { feedback, mintToken, translate } from './gemini'
+import { getHistory, getSessionDetail } from './history'
 import { HttpError, assertSameOrigin, json } from './http'
 import { getFluencyPlan, getPlan } from './plan'
 import { getMe, getTopics, putProfile } from './profile'
+import { getProgress, markWord } from './progress'
+import { getQuickReview, saveQuickReview } from './quick-review'
 import { reviewInterview } from './review'
 import { saveSession } from './sessions'
 
@@ -28,6 +31,14 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   '/api/fluency-plan': { GET: async ({ env, user }) => getFluencyPlan(env.DB, await user()) },
   '/api/sessions': { POST: async ({ env, user, request }) => saveSession(env.DB, await user(), request) },
   '/api/review': { POST: async ({ env, user, request }) => reviewInterview(env, await user(), request) },
+  '/api/quick-review': {
+    GET: async ({ env, user }) => getQuickReview(env.DB, await user()),
+    POST: async ({ env, user, request }) => saveQuickReview(env.DB, await user(), request),
+  },
+  '/api/progress': { GET: async ({ env, user }) => getProgress(env.DB, await user()) },
+  '/api/word-state': { PUT: async ({ env, user, request }) => markWord(env.DB, await user(), request) },
+  '/api/history': { GET: async ({ env, user, url }) => getHistory(env.DB, await user(), url) },
+  '/api/history/session': { GET: async ({ env, user, url }) => getSessionDetail(env.DB, await user(), url) },
 }
 
 export default {

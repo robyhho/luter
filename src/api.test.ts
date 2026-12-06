@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HttpError, NOT_SIGNED_IN, NetworkError, SignedOutError, getMe, putProfile } from './api'
+import { HttpError, NOT_SIGNED_IN, NetworkError, SignedOutError, getHistory, getMe, getSessionDetail, markWord, putProfile } from './api'
 
 function respond(body: unknown, init: { status?: number; type?: ResponseType } = {}) {
   return vi.fn<(url: string, init: RequestInit & { body: string }) => Promise<Response>>(async () => {
@@ -26,6 +26,29 @@ describe('api', () => {
     const [, init] = fetch.mock.calls[0]
     expect(init).toMatchObject({ method: 'PUT', headers: { 'content-type': 'application/json' } })
     expect(JSON.parse(init.body)).toEqual({ targetLanguage: 'zh', supportLanguage: 'en', mode: 'topic', knownTopicIds: ['food'] })
+  })
+
+  it('marks a word with a PUT', async () => {
+    const fetch = respond({ id: 7, state: 'known', strength: 1, lastSeenAt: '2026-12-10T12:00:00.000Z' })
+    vi.stubGlobal('fetch', fetch)
+    await markWord(7, true)
+    const [url, init] = fetch.mock.calls[0]
+    expect(url).toBe('/api/word-state')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body)).toEqual({ wordId: 7, known: true })
+  })
+
+  it('pages the history by the last session seen', async () => {
+    const fetch = respond({ sessions: [], nextBefore: null })
+    vi.stubGlobal('fetch', fetch)
+    await getHistory()
+    await getHistory('2026-12-10T12:00:00.000Z')
+    await getSessionDetail('a b')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/api/history',
+      '/api/history?before=2026-12-10T12%3A00%3A00.000Z',
+      '/api/history/session?id=a%20b',
+    ])
   })
 
   it('asks to sign in again when Access redirects to its login page', async () => {
