@@ -85,7 +85,7 @@ npx shadcn@latest add https://ui.elevenlabs.io/r/orb.json
 
 They're used for display only. All the voice runs on Gemini Live, not ElevenLabs. Rules for this are in CLAUDE.md.
 
-The tutor's face is the mascot, an orange persimmon blob: source art in `design/`, app copies in `public/`. It's static for now and becomes animated in phase 5 ([PHASEFIVE.md](PHASEFIVE.md)).
+The tutor's face is the mascot, a chibi kirin. Its drawings are in `design/mascot/`, and `node scripts/mascot-images.ts` builds the app images from them. During a session it listens, thinks, talks with the tutor's voice and reacts ([PHASEFIVE.md](PHASEFIVE.md)).
 
 ## Where things are
 

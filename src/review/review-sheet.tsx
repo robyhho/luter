@@ -35,7 +35,7 @@ export default function ReviewSheet({ state, onRetry, onClose }: { state: Review
         <div className="flex-1 py-4" aria-live="polite">
           {state.status === 'loading' && (
             <div role="status" className="flex flex-col items-center gap-3 pt-16 text-center">
-              <img src="/mascot.png" alt="" className="size-24 motion-safe:animate-pulse" />
+              <img src="/mascot.webp" alt="" className="size-24 motion-safe:animate-pulse" />
               <p className="text-base font-medium">Reading your answers…</p>
               <p className="max-w-xs text-sm text-muted-foreground">
                 This takes about half a minute. You can close this and open it again from the main screen.
@@ -44,7 +44,7 @@ export default function ReviewSheet({ state, onRetry, onClose }: { state: Review
           )}
           {state.status === 'error' && (
             <div role="alert" className="flex flex-col items-center gap-3 pt-16 text-center">
-              <img src="/mascot.png" alt="" className="size-24" />
+              <img src="/mascot.webp" alt="" className="size-24" />
               <p className="text-base font-medium">Couldn't write your review</p>
               <p className="max-w-xs text-sm text-muted-foreground">{state.error}</p>
             </div>

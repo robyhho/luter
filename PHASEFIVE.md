@@ -15,33 +15,33 @@ The mascot is the tutor's face. It feels alive and looks like it's the one talki
 ## Out of scope
 
 - New characters or outfits
-- Full lip sync to phonemes. The mascot has no mouth in the base art, so "talking" is body motion plus a simple mouth that appears while speaking
+- Full lip sync to phonemes. "Talking" is body motion plus three mouth drawings chosen by how loud the tutor's voice is
 
 ## Tasks
 
 ### Art
 
-- [ ] Rebuild the mascot as layered vector art (body, leaf, each eye, highlights, an optional mouth) from `design/mascot-original.png`
-- [ ] Pick the animation tool: Rive (state machine with live inputs, small runtime) or hand-built SVG with CSS and JS (no dependency). Decide at the start of the phase
+- [x] Rebuild the mascot as layers. Built from drawings instead of vector art: the base and copies with only the eyes or mouth changed, in `design/mascot/`, turned into a base image and eye and mouth layers by `scripts/mascot-images.ts`
+- [x] Pick the animation tool: layered images with CSS and one animation frame loop, no dependency (PROJECT.md decision 40)
 
 ### States
 
-- [ ] Idle: slow breathing squash and stretch, occasional blink, leaf sway
-- [ ] Listening: leans in, eyes widen, reacts to the mic level
-- [ ] Thinking: eyes glance up while waiting for the first audio
-- [ ] Talking: squash and stretch and mouth opening driven by the output audio level
-- [ ] Confused and happy reactions for Explain, "I'm stuck" and new words used correctly
+- [x] Idle: slow breathing squash and stretch, and a blink every few seconds. The tail is part of the base drawing, so it doesn't sway
+- [x] Listening: leans in and bobs with the mic level. There's no wide-eyed drawing, so the eyes stay as they are
+- [x] Thinking: a slow head tilt once the learner's line is last and the mic has been quiet for 0.7 seconds, until the tutor's audio starts. No eyes-up drawing yet
+- [x] Talking: squash and stretch and the mouth (closed, small, wide) driven by the output audio level
+- [x] Happy (happy eyes, wide smile, a hop) when the learner uses one of the session's new words and when the tutor arrives. Confused (an "o" mouth and a tilt) on Explain and when the learner answers in English in Mandarin practice, which is how they say they're stuck
 
 ### Wiring
 
-- [ ] Expose the tutor's output audio level (RMS of the PCM chunks as they play) and the mic level from the audio layer
-- [ ] Map session events (setupComplete, interrupted, turnComplete, Explain) to mascot states
-- [ ] Respect "reduce motion" in iOS settings
+- [x] Expose the tutor's output audio level (an analyser on the existing audio tap) and the mic level (`AudioTap.mic()`, the RMS of the chunk being sent)
+- [x] Map session events to mascot states: setupComplete hops, playback drives talking, an interruption or turnComplete stops the audio and so the mouth, Explain looks confused
+- [x] Respect "reduce motion": the figure stops moving, the face still changes
 
 ### Performance
 
-- [ ] Smooth on the iPhone during a session, without adding to voice latency
-- [ ] Animation assets lazy loaded, not in the first load
+- [ ] Smooth on the iPhone during a session, without adding to voice latency. Not checked on the phone yet
+- [x] Animation assets lazy loaded, not in the first load: the component and layers load after the home screen paints
 
 ## Done when
 

@@ -58,7 +58,7 @@ export default function Onboarding({ topics, onDone }: { topics: TopicSummary[];
       <main className="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
         {!onTopics ? (
           <div className="space-y-6">
-            <img src="/mascot.png" alt="" className="size-20 motion-safe:animate-float" />
+            <img src="/mascot.webp" alt="" className="size-20 motion-safe:animate-float" />
             <div className="space-y-1">
               <h1 className="text-2xl font-semibold">What are you practising?</h1>
               <p className="text-base text-muted-foreground">You can change this later in Settings.</p>

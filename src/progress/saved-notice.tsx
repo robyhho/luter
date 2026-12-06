@@ -21,7 +21,7 @@ export function SavedNotice({ state, what, onRetry }: { state: SavedState<unknow
     }
     return (
       <div role="alert" className="flex flex-col items-center gap-3 pt-12 text-center">
-        <img src="/mascot.png" alt="" className="size-20" />
+        <img src="/mascot.webp" alt="" className="size-20" />
         <p className="text-base font-medium">{status === 'offline' ? "You're offline" : `Couldn't load ${what}`}</p>
         <p className="max-w-xs text-sm text-muted-foreground">
           {status === 'offline'

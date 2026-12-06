@@ -9,7 +9,7 @@ Decisions and design detail are in [PROJECT.md](PROJECT.md). This file only trac
 | 2 | [PHASETWO.md](PHASETWO.md) | Profiles and Mandarin topic mode: it knows what you know and stretches it | Built and tested locally. Waits on the production database, a deploy and real sessions to confirm "Done when" |
 | 3 | [PHASETHREE.md](PHASETHREE.md) | English fluency mode with feedback cards | Built and unit tested locally: scenarios, interviews with a written review, English dictionary, UK voice, feedback cards and tracking. Waits on the remote migrations, a deploy and real sessions on the phone to confirm "Done when" |
 | 4 | [PHASEFOUR.md](PHASEFOUR.md) | Each learner sees what they know and what to practise next, reviews in two minutes without a conversation, and is only interrupted on purpose (hold to talk switch) | Built and unit tested locally: turn-taking with a hold to talk switch, a one-step home screen, quick review, progress and history, poor signal handling, slower Mandarin pace and line replay. Waits on the real-model and phone checks, a deploy with migration 0005, then the 14 day window; target finish 3 January 2027 |
-| 5 | [PHASEFIVE.md](PHASEFIVE.md) | Living mascot: animated, reacts to the session and looks like it's talking | Not started |
+| 5 | [PHASEFIVE.md](PHASEFIVE.md) | Living mascot: animated, reacts to the session and looks like it's talking | Built and unit tested locally with the new kirin mascot. Waits on a 10 minute session on the phone to confirm "Done when" |
 
 ## Order and reasoning
 

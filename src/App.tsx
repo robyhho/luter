@@ -11,6 +11,7 @@ import { reviewOutbox, sessionOutbox } from './live/outbox'
 import type { LookedUp } from './live/record'
 import { useInterviewReview } from './review/use-review'
 import { useQuickReview } from './quick-review/use-quick-review'
+import { learnerReaction, moodFor, type Phase, type Reaction } from './mascot/mood'
 import { unlockSpeech } from './quick-review/speech'
 import {
   cachedEnglishCounts,
@@ -24,7 +25,6 @@ import {
   type Step,
 } from './home'
 import { Button } from '@/components/ui/button'
-import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer'
 import {
   Conversation,
   ConversationContent,
@@ -55,6 +55,7 @@ import {
 const LineText = lazy(() => import('./transcript/line-text'))
 const EnglishLine = lazy(() => import('./transcript/english-line'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
+const LivingMascot = lazy(() => import('./mascot/living-mascot'))
 const Onboarding = lazy(() => import('./onboarding'))
 const FeedbackCard = lazy(() => import('./feedback/feedback-card'))
 const FeedbackSheet = lazy(() => import('./feedback/feedback-sheet'))
@@ -64,8 +65,8 @@ const ProgressSheet = lazy(() => import('./progress/progress-sheet'))
 
 /** Start never waits longer than this for a plan that's still loading; it uses the topic's core words, or nothing from earlier English sessions, instead. */
 const PLAN_WAIT_MS = 4000
-
-type Phase ='idle' | 'connecting' | 'reconnecting' | 'listening' | 'ready' | 'speaking' | 'paused' | 'error'
+const REACTION_MS = 1800
+const NO_WORDS: string[] = []
 
 export function App() {
   const [cache] = useState(cachedProfile)
@@ -116,7 +117,7 @@ function Splash({ title, detail, onRetry }: { title: string; detail?: string; on
   return (
     <div className="flex h-dvh flex-col bg-background px-5 pt-[env(safe-area-inset-top)] pb-[calc(env(safe-area-inset-bottom)+1rem)]">
       <div role="status" className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-        <img src="/mascot.png" alt="" className={`size-28 ${onRetry ? '' : 'motion-safe:animate-pulse'}`} />
+        <img src="/mascot.webp" alt="" className={`size-28 ${onRetry ? '' : 'motion-safe:animate-pulse'}`} />
         <div className="max-w-xs space-y-1">
           <h1 className="text-lg font-semibold">{title}</h1>
           {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
@@ -184,7 +185,7 @@ function MainScreen({
   const tutorRef = useRef<Tutor | null>(null)
   const Text = mode === 'fluency' ? EnglishLine : LineText
   // What the next conversation brings, for the home screen's words; null until its plan has loaded.
-  const [planNews, setPlanNews] = useState<{ topic: string; newWords: number } | null>(null)
+  const [planNews, setPlanNews] = useState<{ topic: string; newWords: number; words: string[] } | null>(null)
   const [resurfaced, setResurfaced] = useState<ItemKind[] | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [progressOpen, setProgressOpen] = useState(false)
@@ -265,7 +266,7 @@ function MainScreen({
     if (planRef.current?.topic === id) return planRef.current.plan
     const plan = getPlan(id)
       .then((p) => {
-        setPlanNews({ topic: id, newWords: p.newWords.length })
+        setPlanNews({ topic: id, newWords: p.newWords.length, words: p.newWords.map((w) => w.text) })
         return p
       })
       .catch((err) => {
@@ -326,6 +327,37 @@ function MainScreen({
             : 'listening'
   const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
   const holdable = hold && status === 'live'
+
+  // A short face for something that just happened: a hop when the tutor arrives, a smile when the learner uses a
+  // new word, a puzzled look when they're stuck or ask for an explanation.
+  const [reaction, setReaction] = useState<Reaction | null>(null)
+  const reactionTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const react = useCallback((r: Reaction) => {
+    clearTimeout(reactionTimer.current)
+    setReaction(r)
+    reactionTimer.current = setTimeout(() => setReaction(null), REACTION_MS)
+  }, [])
+  useEffect(() => () => clearTimeout(reactionTimer.current), [])
+
+  const wasLive = useRef(false)
+  useEffect(() => {
+    if (status === 'live' && !wasLive.current) react('happy')
+    wasLive.current = status === 'live'
+  }, [status, react])
+
+  // A learner line is finished once a tutor line follows it.
+  const reactedTo = useRef(-1)
+  const newWords = mode === 'topic' && planNews?.topic === topic ? planNews.words : NO_WORDS
+  useEffect(() => {
+    let last = lines.length - 1
+    while (last >= 0 && lines[last].who !== 'you') last--
+    if (last < 0 || last === lines.length - 1 || lines[last].id <= reactedTo.current) return
+    reactedTo.current = lines[last].id
+    const r = learnerReaction(lines[last].text, newWords, mode)
+    if (r) react(r)
+  }, [lines, newWords, mode, react])
+  const mood = moodFor(phase, reaction)
+  const learnerSpokeLast = lines.at(-1)?.who === 'you'
 
   const cardCount = lines.filter((l) => l.feedback).length
   const canRate = running || rating
@@ -483,7 +515,7 @@ function MainScreen({
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <header className="flex items-center gap-3 border-b px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3">
-        <img src="/mascot.png" alt="" className="size-9" />
+        <img src="/mascot-head.webp" alt="" className="size-9" />
         <button
           type="button"
           className="min-w-0 flex-1 text-left"
@@ -507,11 +539,12 @@ function MainScreen({
         <ConversationContent className="px-4 py-2">
           {lines.length === 0 ? (
             <ConversationEmptyState className="min-h-[50dvh]">
-              <img
-                src="/mascot.png"
-                alt=""
-                className={`size-28 ${phase === 'connecting' ? 'motion-safe:animate-pulse' : 'motion-safe:animate-float'}`}
-              />
+              {/* During a session the mascot is above the main button instead. */}
+              {!running && (
+                <Suspense fallback={<img src="/mascot.webp" alt="" className="size-28" />}>
+                  <LivingMascot mood={mood} className="size-28" />
+                </Suspense>
+              )}
               <div className="max-w-xs space-y-1">
                 <h2 className="text-lg font-semibold">
                   {phase === 'connecting' ? 'Getting your tutor…' : 'Ready when you are'}
@@ -551,7 +584,7 @@ function MainScreen({
                       </div>
                     )}
                   </MessageContent>
-                  {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
+                  {l.who === 'tutor' && <MessageAvatar src="/mascot-head.webp" name="Tutor" className="ring-0" />}
                 </Message>
                 {l.feedback && (
                   <Suspense fallback={null}>
@@ -628,7 +661,7 @@ function MainScreen({
               }}
               onExplain={() => {
                 const looked = lookedUpRef.current?.word === selectedWord.word ? lookedUpRef.current.words : undefined
-                tutorRef.current?.explain(selectedWord.word, looked)
+                if (tutorRef.current?.explain(selectedWord.word, looked)) react('confused')
                 setSelectedWord(null)
               }}
               onClose={() => setSelectedWord(null)}
@@ -637,16 +670,9 @@ function MainScreen({
         )}
         {running ? (
           <>
-            <BarVisualizer
-              state={visualiserState(phase, speaking)}
-              mediaStream={tap?.stream}
-              audioContext={tap?.context}
-              barCount={9}
-              minHeight={12}
-              centerAlign
-              className="h-10 max-w-48 rounded-none bg-transparent p-0"
-              aria-hidden
-            />
+            <Suspense fallback={<div className="size-18" />}>
+              <LivingMascot mood={mood} tap={tap} learnerSpokeLast={learnerSpokeLast} bust className="size-18" />
+            </Suspense>
             <p
               role="status"
               className={`min-h-5 max-w-sm text-center text-sm ${phase === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
@@ -1078,13 +1104,6 @@ function remember(key: string, value: string): void {
   } catch {
     // Not remembered next time, which is fine.
   }
-}
-
-function visualiserState(phase: Phase, speaking: boolean): AgentState | undefined {
-  if (phase === 'reconnecting') return 'connecting'
-  if (phase === 'paused') return speaking ? 'speaking' : undefined
-  if (phase === 'connecting' || phase === 'listening' || phase === 'speaking') return phase
-  return undefined
 }
 
 function mainLabel(phase: Phase, running: boolean, hold: boolean): string {

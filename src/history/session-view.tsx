@@ -113,7 +113,7 @@ export function SessionView({
                   )}
                   {t.who === 'tutor' && t.translation && <Translation text={t.translation} />}
                 </MessageContent>
-                {t.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
+                {t.who === 'tutor' && <MessageAvatar src="/mascot-head.webp" name="Tutor" className="ring-0" />}
               </Message>
             ))
           )}

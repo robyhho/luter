@@ -156,13 +156,13 @@ export default function QuickReviewScreen({
         <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto py-6 text-center">
           {!run && (
             <div role="status" className="flex flex-col items-center gap-3">
-              <img src="/mascot.png" alt="" className="size-24 motion-safe:animate-pulse" />
+              <img src="/mascot.webp" alt="" className="size-24 motion-safe:animate-pulse" />
               <p className="text-base font-medium">Getting your cards ready…</p>
             </div>
           )}
           {run && run.cards.length === 0 && (
             <div className="flex flex-col items-center gap-3">
-              <img src="/mascot.png" alt="" className="size-24" />
+              <img src="/mascot.webp" alt="" className="size-24" />
               <p className="text-lg font-semibold">Nothing to review right now</p>
               <p className="max-w-xs text-sm text-muted-foreground">Words come here once you've met them in a conversation.</p>
             </div>
@@ -266,7 +266,7 @@ function Summary({ run, saveState }: { run: Run; saveState: SaveState }) {
   const { title, detail } = summary(run)
   return (
     <div className="flex flex-col items-center gap-3">
-      <img src="/mascot.png" alt="" className="size-24 motion-safe:animate-float" />
+      <img src="/mascot.webp" alt="" className="size-24 motion-safe:animate-float" />
       <p className="text-2xl font-semibold">{title}</p>
       {detail && <p className="max-w-xs text-sm text-muted-foreground">{detail}</p>}
       <p role="status" className="flex min-h-5 items-center gap-1.5 text-sm text-muted-foreground">

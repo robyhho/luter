@@ -18,7 +18,7 @@ export function EnglishProgress({
   if (!progress.items.length && !cards.length && !interviews.length) {
     return (
       <div className="flex flex-col items-center gap-3 pt-12 text-center">
-        <img src="/mascot.png" alt="" className="size-20" />
+        <img src="/mascot.webp" alt="" className="size-20" />
         <p className="text-base font-medium">Nothing here yet</p>
         <p className="max-w-xs text-sm text-muted-foreground">
           Words you look up, phrases your tutor suggests and interview reviews show up here after a conversation.

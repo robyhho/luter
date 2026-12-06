@@ -44,7 +44,7 @@ export function HistoryList({ onOpen }: { onOpen(session: SessionSummary): void 
       <SavedNotice state={first} what="your conversations" onRetry={first.refresh} />
       {sessions.length === 0 ? (
         <div className="flex flex-col items-center gap-3 pt-12 text-center">
-          <img src="/mascot.png" alt="" className="size-20" />
+          <img src="/mascot.webp" alt="" className="size-20" />
           <p className="text-base font-medium">No conversations yet</p>
           <p className="max-w-xs text-sm text-muted-foreground">Each conversation shows up here once it's saved, transcript and all.</p>
         </div>

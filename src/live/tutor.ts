@@ -46,6 +46,8 @@ export interface Line {
 export interface AudioTap {
   context: AudioContext
   stream: MediaStream
+  /** RMS of the learner's latest mic chunk, or 0 while their voice isn't being sent. */
+  mic(): number
 }
 
 export interface StartOptions {
@@ -199,6 +201,7 @@ export class Tutor {
 
   // Latency timing
   private lastSpeechAt = 0 // performance.now() when your voice was last above threshold
+  private micRms = 0
   private spokeSinceReply = false
   private awaitingFirstAudio = true
 
@@ -266,7 +269,7 @@ export class Tutor {
       this.player = new PcmPlayer(ctx, (playing) => this.onPlayingChange(playing))
       const tap = ctx.createMediaStreamDestination()
       this.player.output.connect(tap)
-      this.events.audio({ context: ctx, stream: tap.stream })
+      this.events.audio({ context: ctx, stream: tap.stream, mic: () => this.micRms })
       const mic = await startMic(ctx, (c) => this.onMicChunk(c))
       if (ended()) return mic.stop()
       this.mic = mic
@@ -833,7 +836,9 @@ export class Tutor {
   }
 
   private onMicChunk({ pcm, rms }: MicChunk): void {
-    if (this.paused || !this.sendingMic) return
+    const sending = !this.paused && this.sendingMic
+    this.micRms = sending ? rms : 0
+    if (!sending) return
     if (rms > config.speechRmsThreshold) {
       this.lastSpeechAt = performance.now()
       this.spokeSinceReply = true
