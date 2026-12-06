@@ -1,4 +1,5 @@
 // Request and response bodies of the Worker's /api routes, shared so the browser and the Worker can't drift apart.
+import type { FeedbackCard } from './feedback'
 import type { WordState } from './vocab'
 
 export const LANGUAGES = ['zh', 'en'] as const
@@ -64,6 +65,17 @@ export const MAX_LOOKUP_WORD = 64
 export const MAX_LOOKUP_PINYIN = 100
 export const MAX_LOOKUP_GLOSS = 300
 
+/** Most feedback cards one session save may carry; the browser keeps the latest. */
+export const MAX_SESSION_CARDS = 60
+
+export type Verdict = 'agree' | 'disagree'
+
+/** A feedback card as saved: the learner turn it's about, by position in turns, and whether they agreed. */
+export interface SavedCard extends FeedbackCard {
+  turn: number
+  verdict?: Verdict
+}
+
 /** POST /api/sessions. Idempotent on id. */
 export interface SessionSave {
   id: string
@@ -74,6 +86,8 @@ export interface SessionSave {
   endedAt: string
   turns: { who: 'learner' | 'tutor'; text: string; translation?: string; knownShare?: number }[]
   lookups: { word: string; kind: 'tap' | 'explain'; at: string; pinyin?: string; gloss?: string }[]
+  /** Fluency mode only. */
+  cards?: SavedCard[]
 }
 
 /** saved is false when this id was already saved. */

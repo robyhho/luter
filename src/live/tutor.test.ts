@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveServerMessage } from '@google/genai'
 import type { SessionPlan, SessionSave } from '../../shared/api'
-import { saveSession, translate } from '../api'
+import { reviewTurn, saveSession, translate } from '../api'
 import { startMic } from '../audio/mic'
 import { sessionPrompt } from '../prompts'
+import { defaultInterview, type ScenarioId } from '../scenarios'
 import { sessionOutbox } from './outbox'
 import { Tutor, type Line, type TutorEvents } from './tutor'
 
@@ -44,6 +45,7 @@ vi.mock('../api', async (actual) => ({
   fetchLiveToken: async () => 'token',
   saveSession: vi.fn(async () => ({ saved: true })),
   translate: vi.fn(async (text: string) => ({ translation: `EN ${text}` })),
+  reviewTurn: vi.fn(async () => ({ card: null })),
 }))
 
 // 我 你 吃 什么 米饭 茶 要 喝 好 吗 are known; 饺子 包子 面条 are topic words the learner doesn't know.
@@ -68,6 +70,7 @@ const doc = {
 }
 
 let lines: Line[] = []
+let rating = false
 const events: TutorEvents = {
   status() {},
   transcript: (l) => (lines = l),
@@ -78,18 +81,21 @@ const events: TutorEvents = {
   paused() {},
   drift() {},
   saved() {},
+  rating: (open) => (rating = open),
 }
 
 beforeEach(() => {
   vi.useFakeTimers()
   sessions.length = 0
   lines = []
+  rating = false
   store.clear()
   windowListeners.clear()
   documentListeners.clear()
   doc.visibilityState = 'visible'
   vi.mocked(saveSession).mockClear()
   vi.mocked(translate).mockClear()
+  vi.mocked(reviewTurn).mockClear()
   vi.stubGlobal('AudioContext', class {
     currentTime = 0
     resume = async () => {}
@@ -303,5 +309,94 @@ describe('Tutor saving', () => {
     expect(tutor.pendingSave).not.toBeNull()
     await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
     await vi.waitFor(() => expect(tutor.pendingSave).toBeNull())
+  })
+})
+
+describe('Tutor feedback cards', () => {
+  const card = { said: 'I have went', better: 'I went', reason: '过去的事用一般过去时。' }
+
+  async function fluency(scenario: ScenarioId = 'small-talk'): Promise<Tutor> {
+    const tutor = new Tutor(events)
+    await tutor.start({
+      mode: 'fluency',
+      topic: '',
+      model: 'm',
+      voice: 'v',
+      target: 'en',
+      support: 'zh',
+      fluency: { scenario, interview: defaultInterview, personality: 'normal' },
+    })
+    current().onmessage({ setupComplete: {} } as LiveServerMessage)
+    return tutor
+  }
+
+  async function exchange() {
+    audio()
+    tutorSays('How was your weekend?')
+    turnComplete()
+    await grace()
+    learnerSays('I have went to the cinema with my friends.')
+    audio()
+    tutorSays('Oh lovely, what did you see?')
+    turnComplete()
+    await grace()
+  }
+
+  it('reviews a learner turn once the tutor answers it, with the tutor turn before as context', async () => {
+    vi.mocked(reviewTurn).mockResolvedValueOnce({ card })
+    await fluency()
+    await exchange()
+    expect(reviewTurn).toHaveBeenCalledWith({
+      tutor: 'How was your weekend?',
+      learner: 'I have went to the cinema with my friends.',
+      given: [],
+    })
+    await vi.waitFor(() => expect(lines.find((l) => l.who === 'you')?.feedback).toEqual(card))
+  })
+
+  it('never reviews turns in an interview', async () => {
+    const tutor = await fluency('interview')
+    await exchange()
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(reviewTurn).not.toHaveBeenCalled()
+  })
+
+  it('holds the save while the cards are rated, then saves the ratings', async () => {
+    vi.mocked(reviewTurn).mockResolvedValueOnce({ card })
+    const tutor = await fluency()
+    await exchange()
+    tutor.stop()
+    await vi.waitFor(() => expect(rating).toBe(true))
+    expect(sessionOutbox.entries()[0].save.cards).toHaveLength(1)
+    expect(saveSession).not.toHaveBeenCalled()
+
+    const id = lines.find((l) => l.feedback)!.id
+    tutor.rate(id, 'agree')
+    expect(sessionOutbox.entries()[0].save.cards?.[0].verdict).toBe('agree')
+    tutor.finishRating()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+    expect(vi.mocked(saveSession).mock.calls[0][0].cards).toEqual([{ ...card, turn: 1, verdict: 'agree' }])
+    expect(rating).toBe(false)
+
+    tutor.rate(id, 'disagree')
+    expect(lines.find((l) => l.id === id)?.verdict).toBe('agree')
+  })
+
+  it('saves without waiting when there are no cards', async () => {
+    const tutor = await fluency()
+    await exchange()
+    tutor.stop()
+    await vi.waitFor(() => expect(saveSession).toHaveBeenCalledOnce())
+  })
+
+  it('stops waiting for ratings after a couple of minutes', async () => {
+    vi.mocked(reviewTurn).mockResolvedValueOnce({ card })
+    const tutor = await fluency()
+    await exchange()
+    tutor.stop()
+    await vi.waitFor(() => expect(rating).toBe(true))
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(saveSession).toHaveBeenCalledOnce()
   })
 })

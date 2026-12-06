@@ -2,11 +2,14 @@ import {
   MAX_LOOKUP_GLOSS,
   MAX_LOOKUP_PINYIN,
   MAX_LOOKUP_WORD,
+  MAX_SESSION_CARDS,
   MAX_SESSION_LOOKUPS,
   MAX_SESSION_TURNS,
   MAX_TURN_TEXT,
   MODES,
+  type SavedCard,
 } from '../shared/api'
+import { MAX_CARD_REASON, MAX_CARD_TEXT, MAX_IDIOM, MAX_IDIOM_MEANING } from '../shared/feedback'
 import { applyEvidence, gatherEvidence, makeLexicon, type WordProgress, type WordState } from '../shared/vocab'
 import type { UserRow } from './access'
 import { HttpError, MAX_TOPIC_ID, bad, isRecord, isoDate, json, list, oneOf, optStr, readJson, str } from './http'
@@ -67,7 +70,26 @@ function parseSave(body: Record<string, unknown>) {
       gloss: optStr(l.gloss, `lookups[${i}].gloss`, MAX_LOOKUP_GLOSS),
     }
   })
-  return { id, mode, topicId, targetWordIds, startedAt, endedAt, turns, lookups }
+  const seen = new Set<number>()
+  const cards: SavedCard[] = list(body.cards ?? [], 'cards', MAX_SESSION_CARDS).map((c, i) => {
+    if (!isRecord(c)) bad(`cards[${i}] must be an object`)
+    const turn = c.turn
+    if (!Number.isSafeInteger(turn) || turns[turn as number]?.who !== 'learner' || seen.has(turn as number))
+      bad(`cards[${i}].turn must be the position of a learner turn with no other card`)
+    seen.add(turn as number)
+    const idiom = c.idiom === undefined || c.idiom === null ? undefined : isRecord(c.idiom) ? c.idiom : bad(`cards[${i}].idiom must be an object`)
+    return {
+      turn: turn as number,
+      said: str(c.said, `cards[${i}].said`, MAX_CARD_TEXT),
+      better: str(c.better, `cards[${i}].better`, MAX_CARD_TEXT),
+      reason: str(c.reason, `cards[${i}].reason`, MAX_CARD_REASON),
+      ...(idiom
+        ? { idiom: { text: str(idiom.text, `cards[${i}].idiom.text`, MAX_IDIOM), meaning: str(idiom.meaning, `cards[${i}].idiom.meaning`, MAX_IDIOM_MEANING) } }
+        : {}),
+      ...(c.verdict === undefined || c.verdict === null ? {} : { verdict: oneOf(c.verdict, ['agree', 'disagree'] as const, `cards[${i}].verdict`) }),
+    }
+  })
+  return { id, mode, topicId, targetWordIds, startedAt, endedAt, turns, lookups, cards }
 }
 
 interface ProgressRow {
@@ -107,6 +129,18 @@ export async function saveSession(db: D1Database, user: UserRow, request: Reques
       )
       .bind(s.id, JSON.stringify(s.turns)),
   ]
+
+  if (s.cards.length)
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO feedback_cards (session_id, turn, said, better, reason, idiom, idiom_meaning, verdict)
+           SELECT ?1, value ->> '$.turn', value ->> '$.said', value ->> '$.better', value ->> '$.reason',
+             value ->> '$.idiom.text', value ->> '$.idiom.meaning', value ->> '$.verdict'
+           FROM json_each(?2)`,
+        )
+        .bind(s.id, JSON.stringify(s.cards)),
+    )
 
   if (words) statements.push(...(await vocabularyStatements(db, user, s, words.results as { id: number; text: string }[])))
 

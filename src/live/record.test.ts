@@ -157,6 +157,33 @@ describe('buildSave within the server caps', () => {
   })
 })
 
+describe('buildSave with feedback cards', () => {
+  const card = { said: 'I have went', better: 'I went', reason: '过去时' }
+  const lines: Line[] = [
+    { id: 1, who: 'tutor', text: 'How was your weekend?' },
+    { id: 2, who: 'you', text: '  ' },
+    { id: 3, who: 'you', text: 'I have went to the cinema.', feedback: card, verdict: 'agree' },
+    { id: 4, who: 'tutor', text: 'Nice!' },
+    { id: 5, who: 'you', text: 'It was a great film to be honest.', feedback: null },
+  ]
+
+  it('saves each card with the position of its learner turn and the verdict', () => {
+    const r = newRecord({ id: 'abc', mode: 'fluency', topicId: '', now: started })
+    expect(buildSave(r, lines, ended).cards).toEqual([{ ...card, turn: 1, verdict: 'agree' }])
+  })
+
+  it('leaves out cards on turns trimmed off a long session', () => {
+    const r = newRecord({ id: 'abc', mode: 'fluency', topicId: '', now: started })
+    const long: Line[] = [...lines, ...Array.from({ length: MAX_SESSION_TURNS }, (_, i) => ({ id: 100 + i, who: 'tutor' as const, text: 'Mm.' }))]
+    expect(buildSave(r, long, ended).cards).toBeUndefined()
+  })
+
+  it('has no cards field when there are none, as in topic mode', () => {
+    const r = newRecord({ id: 'abc', mode: 'fluency', topicId: '', now: started })
+    expect(buildSave(r, lines.slice(0, 2), ended)).not.toHaveProperty('cards')
+  })
+})
+
 describe('buildSave for English lookups', () => {
   it('keeps a gloss without pinyin, cut to fit', () => {
     const r = newRecord({ id: 'abc', mode: 'fluency', topicId: '', now: started })

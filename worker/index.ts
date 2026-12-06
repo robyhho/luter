@@ -1,6 +1,6 @@
 import { findOrCreateUser, identify, type UserRow } from './access'
 import type { Env } from './env'
-import { mintToken, translate } from './gemini'
+import { feedback, mintToken, translate } from './gemini'
 import { HttpError, assertSameOrigin, json } from './http'
 import { getPlan } from './plan'
 import { getMe, getTopics, putProfile } from './profile'
@@ -19,6 +19,7 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   // Needs no user row, so a database problem can't stop a conversation from starting.
   '/api/token': { POST: ({ env }) => mintToken(env) },
   '/api/translate': { POST: ({ env, request }) => translate(env, request) },
+  '/api/feedback': { POST: ({ env, request }) => feedback(env, request) },
   '/api/me': { GET: async ({ env, user }) => getMe(env.DB, await user()) },
   '/api/profile': { PUT: async ({ env, user, request }) => putProfile(env.DB, await user(), request) },
   '/api/topics': { GET: async ({ env, user }) => getTopics(env.DB, await user()) },

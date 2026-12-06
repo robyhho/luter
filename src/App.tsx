@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Mic, Pause, Settings2, Square } from 'lucide-react'
-import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary } from '../shared/api'
+import type { Me, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
 import { config } from './config'
 import { getMe, getPlan, getTopics, putProfile, saveSession } from './api'
 import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
@@ -41,6 +41,8 @@ const LineText = lazy(() => import('./transcript/line-text'))
 const EnglishLine = lazy(() => import('./transcript/english-line'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
 const Onboarding = lazy(() => import('./onboarding'))
+const FeedbackCard = lazy(() => import('./feedback/feedback-card'))
+const FeedbackSheet = lazy(() => import('./feedback/feedback-sheet'))
 
 /** Start never waits longer than this for a plan that's still loading; it uses the topic's core words instead. */
 const PLAN_WAIT_MS = 4000
@@ -146,6 +148,9 @@ function MainScreen({
   const [latencies, setLatencies] = useState<number[]>([])
   const [log, setLog] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The last conversation's feedback cards can still be rated, before its save goes.
+  const [rating, setRating] = useState(false)
+  const [cardsOpen, setCardsOpen] = useState(false)
   const [drift, setDrift] = useState<DriftSummary>(() => summariseDrift([], 0))
   const [planVersion, setPlanVersion] = useState(0)
   const planRef = useRef<{ topic: string; plan: Promise<SessionPlan | null> } | null>(null)
@@ -177,6 +182,10 @@ function MainScreen({
       paused: setPaused,
       drift: setDrift,
       saved: refreshPlan,
+      rating: (open) => {
+        setRating(open)
+        if (open) setCardsOpen(true)
+      },
     })
   }
 
@@ -223,6 +232,15 @@ function MainScreen({
 
   const phase: Phase = status === 'live' ? (paused ? 'paused' : speaking ? 'speaking' : 'listening') : status
   const running = status === 'connecting' || status === 'reconnecting' || status === 'live'
+
+  const cardCount = lines.filter((l) => l.feedback).length
+  const canRate = running || rating
+  const rate = (lineId: number, verdict: Verdict | undefined) => tutorRef.current?.rate(lineId, verdict)
+
+  function closeCards() {
+    setCardsOpen(false)
+    tutorRef.current?.finishRating()
+  }
   const stats = useMemo(() => summarise(latencies), [latencies])
 
   // A new way of practising gets that mode's own default voice.
@@ -312,6 +330,7 @@ function MainScreen({
       ...lines.flatMap((l) => [
         `${l.who === 'you' ? 'You' : `Tutor${typeof l.knownShare === 'number' ? ` (${percent(l.knownShare)} known)` : ''}`}: ${l.text}`,
         ...(l.translation ? [`  = ${l.translation}`] : []),
+        ...(l.feedback ? [`  > ${l.feedback.said} → ${l.feedback.better} (${l.feedback.reason})${l.verdict ? ` [${l.verdict}]` : ''}`] : []),
       ]),
     ].join('\n')
   }
@@ -359,23 +378,36 @@ function MainScreen({
             </ConversationEmptyState>
           ) : (
             lines.map((l) => (
-              <Message key={l.id} from={l.who === 'you' ? 'user' : 'assistant'} className="py-2">
-                <MessageContent className="text-base leading-relaxed">
-                  <Suspense fallback={l.text}>
-                    <Text
-                      text={l.text}
-                      selected={selectedWord?.line === l.id ? selectedWord.index : undefined}
-                      onSelect={(index, word) =>
-                        setSelectedWord((prev) =>
-                          prev?.line === l.id && prev.index === index ? null : { line: l.id, index, word },
-                        )
-                      }
+              <Fragment key={l.id}>
+                <Message from={l.who === 'you' ? 'user' : 'assistant'} className="py-2">
+                  <MessageContent className="text-base leading-relaxed">
+                    <Suspense fallback={l.text}>
+                      <Text
+                        text={l.text}
+                        selected={selectedWord?.line === l.id ? selectedWord.index : undefined}
+                        onSelect={(index, word) =>
+                          setSelectedWord((prev) =>
+                            prev?.line === l.id && prev.index === index ? null : { line: l.id, index, word },
+                          )
+                        }
+                      />
+                    </Suspense>
+                    {l.who === 'tutor' && l.done && <Translation text={l.translation} />}
+                  </MessageContent>
+                  {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
+                </Message>
+                {l.feedback && (
+                  <Suspense fallback={null}>
+                    <FeedbackCard
+                      card={l.feedback}
+                      verdict={l.verdict}
+                      canRate={canRate}
+                      onRate={(v) => rate(l.id, v)}
+                      className="mb-2 ml-auto max-w-[85%] motion-safe:animate-in motion-safe:fade-in"
                     />
                   </Suspense>
-                  {l.who === 'tutor' && l.done && <Translation text={l.translation} />}
-                </MessageContent>
-                {l.who === 'tutor' && <MessageAvatar src="/mascot.png" name="Tutor" className="ring-0" />}
-              </Message>
+                )}
+              </Fragment>
             ))
           )}
         </ConversationContent>
@@ -385,6 +417,16 @@ function MainScreen({
       <footer className="flex flex-col items-center gap-2 border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
         {mode === 'topic' && !running && !selectedWord && (
           <TopicPicker topics={ordered} value={topic} onChange={changeTopic} />
+        )}
+        {mode === 'fluency' && !running && !selectedWord && cardCount > 0 && (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setCardsOpen(true)}
+            className="h-10 rounded-full px-3.5 text-sm font-medium underline underline-offset-4"
+          >
+            {cardCount === 1 ? 'See your suggestion' : `See your ${cardCount} suggestions`}
+          </button>
         )}
         {mode === 'fluency' && !running && !selectedWord && (
           <ScenarioPicker
@@ -463,6 +505,12 @@ function MainScreen({
           )}
         </div>
       </footer>
+
+      {cardsOpen && cardCount > 0 && (
+        <Suspense fallback={null}>
+          <FeedbackSheet lines={lines} canRate={canRate} onRate={rate} onClose={closeCards} />
+        </Suspense>
+      )}
 
       <InterviewSheet open={interviewOpen} value={interview} onChange={changeInterview} onClose={closeInterview} />
 

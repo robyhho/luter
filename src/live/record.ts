@@ -2,6 +2,7 @@ import {
   MAX_LOOKUP_GLOSS,
   MAX_LOOKUP_PINYIN,
   MAX_LOOKUP_WORD,
+  MAX_SESSION_CARDS,
   MAX_SESSION_LOOKUPS,
   MAX_SESSION_TURNS,
   MAX_TURN_TEXT,
@@ -53,18 +54,19 @@ export function addLookups(record: SessionRecord, kind: 'tap' | 'explain', words
 
 /** Within the server's caps, keeping the latest turns and lookups, so a long session is trimmed rather than refused. */
 export function buildSave(record: SessionRecord, lines: Line[], endedAt: Date): SessionSave {
+  const kept = lines.filter((l) => l.text.trim()).slice(-MAX_SESSION_TURNS)
+  const cards = kept
+    .flatMap((l, turn) => (l.feedback ? [{ ...l.feedback, turn, ...(l.verdict ? { verdict: l.verdict } : {}) }] : []))
+    .slice(-MAX_SESSION_CARDS)
   return {
     ...record,
     endedAt: endedAt.toISOString(),
-    turns: lines
-      .filter((l) => l.text.trim())
-      .slice(-MAX_SESSION_TURNS)
-      .map((l) => ({
-        who: l.who === 'you' ? 'learner' : 'tutor',
-        text: l.text.trim().slice(0, MAX_TURN_TEXT),
-        ...(typeof l.translation === 'string' ? { translation: l.translation.slice(0, MAX_TURN_TEXT) } : {}),
-        ...(typeof l.knownShare === 'number' ? { knownShare: l.knownShare } : {}),
-      })),
+    turns: kept.map((l) => ({
+      who: l.who === 'you' ? 'learner' : 'tutor',
+      text: l.text.trim().slice(0, MAX_TURN_TEXT),
+      ...(typeof l.translation === 'string' ? { translation: l.translation.slice(0, MAX_TURN_TEXT) } : {}),
+      ...(typeof l.knownShare === 'number' ? { knownShare: l.knownShare } : {}),
+    })),
     lookups: record.lookups
       .filter((l) => l.word.length <= MAX_LOOKUP_WORD)
       .slice(-MAX_SESSION_LOOKUPS)
@@ -73,6 +75,7 @@ export function buildSave(record: SessionRecord, lines: Line[], endedAt: Date): 
         if (!gloss || (pinyin && pinyin.length > MAX_LOOKUP_PINYIN)) return l
         return { ...l, ...(pinyin ? { pinyin } : {}), gloss: gloss.slice(0, MAX_LOOKUP_GLOSS) }
       }),
+    ...(cards.length ? { cards } : {}),
   }
 }
 

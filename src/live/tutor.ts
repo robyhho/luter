@@ -1,6 +1,7 @@
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai'
-import type { Language, Mode, SessionPlan } from '../../shared/api'
-import { fetchLiveToken, saveSession, translate } from '../api'
+import type { Language, Mode, SessionPlan, Verdict } from '../../shared/api'
+import type { FeedbackCard } from '../../shared/feedback'
+import { fetchLiveToken, reviewTurn, saveSession, translate } from '../api'
 import { config } from '../config'
 import { fluencyScene, sessionPrompt, type SessionPrompt } from '../prompts'
 import type { FluencySetup } from '../scenarios'
@@ -13,6 +14,7 @@ import { DriftWatch, driftVocabulary, summariseDrift, type DriftSummary } from '
 import { sessionOutbox } from './outbox'
 import { addLookups, buildSave, hasLearnerTurn, newRecord, type LookedUp, type SessionRecord } from './record'
 import { TranslationQueue } from './translations'
+import { FeedbackQueue } from './feedback'
 
 export type Status = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'
 
@@ -26,6 +28,10 @@ export interface Line {
   knownShare?: number | null
   /** Finished tutor lines: undefined while translating, null if the translation failed. */
   translation?: string | null
+  /** Learner lines in fluency mode: a card when something was worth correcting, null when not or it failed. */
+  feedback?: FeedbackCard | null
+  /** The learner's view of the card. */
+  verdict?: Verdict
 }
 
 /** The tutor's voice as a stream, with the context it lives in, for visualisers. */
@@ -63,6 +69,8 @@ export interface TutorEvents {
   drift(summary: DriftSummary): void
   /** A finished conversation reached the server. */
   saved(): void
+  /** True while the last conversation's feedback cards can still be agreed or disagreed with before it's saved. */
+  rating(open: boolean): void
 }
 
 /** One conversation's transcript and record, kept apart so a late translation or save can't touch the next one. */
@@ -74,12 +82,21 @@ interface Conversation {
   translations: TranslationQueue
   drift: DriftWatch | null
   nudges: number
+  /** Fluency mode outside interviews: reviews learner turns for feedback cards. */
+  feedback: FeedbackQueue | null
+  endedAt?: Date
+  /** True from the start until the save goes, while cards can be rated. */
+  rating: boolean
+  /** Lets the save go without waiting any longer for ratings. */
+  doneRating?: () => void
 }
 
 const IDLE_MESSAGE = 'Ended after a minute of quiet. Tap to start again.'
 const PAUSED_MESSAGE = 'Ended after 10 minutes paused. Tap to start again.'
-/** How long a finished conversation waits for its last translations before saving without them. */
-const TRANSLATION_WAIT_MS = 8000
+/** How long a finished conversation waits for its last translations and feedback cards before saving without them. */
+const BACKGROUND_WAIT_MS = 8000
+/** How long the save waits for the learner to rate the cards in the summary. */
+const RATING_WAIT_MS = 2 * 60_000
 /** Transcription chunks come in no guaranteed order, so a tutor turn is measured this long after it ends. */
 const TUTOR_GRACE_MS = 600
 
@@ -158,8 +175,18 @@ export class Tutor {
       ),
       drift: null,
       nudges: 0,
+      feedback:
+        opts.mode === 'fluency' && opts.fluency?.scenario !== 'interview'
+          ? new FeedbackQueue(
+              async (request) => (await reviewTurn(request)).card,
+              (id, feedback) => this.patchLine(conv, id, { feedback }),
+            )
+          : null,
+      rating: true,
     }
+    this.conv?.doneRating?.()
     this.conv = conv
+    this.events.rating(false)
     sessionOutbox.hold(conv.record.id)
     addEventListener('pagehide', this.keepPartial)
     document.addEventListener('visibilitychange', this.onVisibilityChange)
@@ -231,6 +258,20 @@ export class Tutor {
     this.events.log(`explain ${word}`)
     this.lookedUp('explain', words)
     return true
+  }
+
+  /** The learner agrees or disagrees with a card, or takes that back. Ignored once the conversation is saved. */
+  rate(lineId: number, verdict: Verdict | undefined): void {
+    const conv = this.conv
+    if (!conv?.rating) return
+    this.patchLine(conv, lineId, { verdict })
+    // After the end, the outbox record is what a killed page would send, so keep it current.
+    if (conv.endedAt) sessionOutbox.put(buildSave(conv.record, conv.lines, conv.endedAt), true)
+  }
+
+  /** The learner has closed the card summary, so the save needn't wait for more ratings. */
+  finishRating(): void {
+    this.conv?.doneRating?.()
   }
 
   /** Records words the learner looked up during the conversation, as evidence they don't know them yet. */
@@ -370,12 +411,14 @@ export class Tutor {
     const conv = this.conv
     if (!conv?.open) return
     this.finishTutorTurn()
+    conv.feedback?.update(conv.lines, true)
     conv.open = false
     removeEventListener('pagehide', this.keepPartial)
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
-    const endedAt = new Date()
+    const endedAt = (conv.endedAt = new Date())
     const save = buildSave(conv.record, conv.lines, endedAt)
     if (!hasLearnerTurn(save)) {
+      conv.rating = false
       sessionOutbox.release(conv.record.id)
       this.events.log('not saved: you didn’t say anything')
       return
@@ -384,8 +427,12 @@ export class Tutor {
     sessionOutbox.put(save, true)
     const saving = (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([conv.translations.idle(), new Promise((r) => (timer = setTimeout(r, TRANSLATION_WAIT_MS)))])
+      const background = Promise.all([conv.translations.idle(), conv.feedback?.idle()])
+      await Promise.race([background, new Promise((r) => (timer = setTimeout(r, BACKGROUND_WAIT_MS)))])
       clearTimeout(timer)
+      if (conv.lines.some((l) => l.feedback)) await this.awaitRatings(conv)
+      conv.rating = false
+      if (conv === this.conv) this.events.rating(false)
       const ok = await sessionOutbox.send(buildSave(conv.record, conv.lines, endedAt), saveSession)
       this.events.log(ok ? `session saved (${save.turns.length} turns)` : 'session not saved yet, will retry later')
       if (ok) this.events.saved()
@@ -393,6 +440,29 @@ export class Tutor {
     this.saving = saving
     void saving.finally(() => {
       if (this.saving === saving) this.saving = null
+    })
+  }
+
+  /**
+   * Cards are mostly read after the conversation, so the save waits until the learner closes the summary, starts
+   * another conversation or leaves the app, or a couple of minutes pass. The outbox gets the record with every
+   * card first, so a page killed in the meantime still sends them.
+   */
+  private awaitRatings(conv: Conversation): Promise<void> {
+    sessionOutbox.put(buildSave(conv.record, conv.lines, conv.endedAt!), true)
+    if (conv !== this.conv) return Promise.resolve()
+    this.events.rating(true)
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        document.removeEventListener('visibilitychange', onHidden)
+        conv.doneRating = undefined
+        resolve()
+      }
+      const onHidden = () => document.visibilityState === 'hidden' && done()
+      const timer = setTimeout(done, RATING_WAIT_MS)
+      document.addEventListener('visibilitychange', onHidden)
+      conv.doneRating = done
     })
   }
 
@@ -445,6 +515,7 @@ export class Tutor {
       this.events.drift(summariseDrift(conv.lines.map((l) => l.knownShare), conv.nudges))
     }
     if (text) conv.translations.add(line.id, text)
+    conv.feedback?.update(conv.lines, false)
   }
 
   /**
