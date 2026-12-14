@@ -73,13 +73,16 @@ What the current app lacks for strangers, from the code as of 6 December: sign-i
 - [ ] Check the employment contract for clauses on side businesses and IP
 - [ ] Register as a sole trader with HMRC (or set up a limited company)
 - [ ] Pay the ICO data protection fee (tier 1, £52 a year)
-- [ ] Privacy notice and terms in Chinese and English: what's stored, the voice going to Google and the data to Cloudflare (both outside the UK), how to delete everything, 18 and over only
+- [ ] Privacy notice and terms in Chinese and English: what's stored, the voice going to Google, the data to Cloudflare and email addresses to Resend (all outside the UK), how to delete everything, 18 and over only
 - [ ] A short data protection impact assessment, because the app handles voices, CVs and job hunts
 - [ ] No non-essential cookies, so no cookie banner (cookieless analytics only)
 
 #### Accounts
 
 - [ ] Replace Cloudflare Access with open sign-up: an email code to start, a session cookie, and Sign in with Apple when the iOS app comes
+- [ ] Buy Luter's own domain and verify a sending subdomain with Resend in the EU region (eu-west-1), so sign-in codes and waitlist emails come from that domain
+- [ ] When Resend's daily cap is reached, say so in the app instead of leaving a code that never arrives
+- [ ] Before launch, send test codes to QQ Mail, 163, Outlook and Gmail and check none lands in spam
 - [ ] Delete my account and download my data, both from settings
 
 #### Cost and abuse
@@ -148,8 +151,11 @@ Measured over the first eight weeks after the public launch. The numbers apart f
 - A Chinese name, and whether "Luter" stays the English name
 - The free tier's size and the season pass price
 - Whether China-region Apple ID sign-ups count towards the 100
-- Email provider for the waitlist and sign-in codes
 - Sole trader or limited company
+
+## Decided
+
+- Email provider: Resend's free plan (100 emails a day, 3,000 a month) sends the sign-in codes and the waitlist's double opt-in emails. It costs nothing at this scale, where Cloudflare's own sending needs Workers Paid ($5 a month) to reach anyone outside the account, and is still in beta. Recipients see only Luter's domain. Move to Resend Pro ($20 a month, no daily cap) once the cap starts blocking codes.
 
 ## Sources
 
@@ -168,3 +174,6 @@ Measured over the first eight weeks after the public launch. The numbers apart f
 - [ICO: data protection fee guide](https://ico.org.uk/fee-guide)
 - [GOV.UK: register of licensed sponsors, workers (CSV)](https://www.gov.uk/csv-preview/6a27fac6f553ec11122217bf/2026-06-09_-_Worker_and_Temporary_Worker.csv)
 - [Gemini API additional terms of service](https://ai.google.dev/gemini-api/terms)
+- [Resend pricing](https://resend.com/pricing)
+- [Resend sending regions](https://resend.com/docs/dashboard/domains/regions)
+- [Cloudflare Email Service pricing](https://developers.cloudflare.com/email-service/platform/pricing/)
