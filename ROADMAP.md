@@ -18,7 +18,7 @@ Phases 2 to 5 are built and unit tested locally, but none of it is deployed or c
 
 ## Direction: a public product
 
-Decided 2026-12-14. Luter goes from a two-person tool to a public product.
+Decided 2026-12-14. Luter goes from a two-person tool to a public product. The plan for the website and waitlist, with what sets Luter apart and what production needs, is in [PHASESIX.md](PHASESIX.md).
 
 - **Who it's for:** Chinese people living in the UK, mainland Chinese, with explanations in Simplified Mandarin. Hong Kongers are out of scope for now: Cantonese and Traditional characters are too much to take on at the start.
 - **What it is:** English practice only, small talk and UK interviews. The Mandarin topic mode comes out of the public product and stays a personal product.
