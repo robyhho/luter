@@ -1,22 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpError, NOT_SIGNED_IN, NetworkError, SignedOutError, getHistory, getMe, getSessionDetail, markWord, putProfile } from './api'
 
-function respond(body: unknown, init: { status?: number; type?: ResponseType } = {}) {
-  return vi.fn<(url: string, init: RequestInit & { body: string }) => Promise<Response>>(async () => {
-    const r = new Response(body === undefined ? null : JSON.stringify(body), { status: init.status ?? 200 })
-    if (init.type) Object.defineProperty(r, 'type', { value: init.type })
-    return r
-  })
+function respond(body: unknown, init: { status?: number } = {}) {
+  return vi.fn<(url: string, init: RequestInit & { body: string }) => Promise<Response>>(
+    async () => new Response(JSON.stringify(body), { status: init.status ?? 200 }),
+  )
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('api', () => {
-  it('returns the body and never follows redirects', async () => {
-    const fetch = respond({ email: 'a@b.c', profile: null, knownTopicIds: [] })
-    vi.stubGlobal('fetch', fetch)
+  it('returns the body', async () => {
+    vi.stubGlobal('fetch', respond({ email: 'a@b.c', profile: null, knownTopicIds: [] }))
     await expect(getMe()).resolves.toEqual({ email: 'a@b.c', profile: null, knownTopicIds: [] })
-    expect(fetch).toHaveBeenCalledWith('/api/me', expect.objectContaining({ redirect: 'manual' }))
   })
 
   it('sends JSON for writes', async () => {
@@ -51,14 +47,8 @@ describe('api', () => {
     ])
   })
 
-  it('asks to sign in again when Access redirects to its login page', async () => {
-    vi.stubGlobal('fetch', respond(undefined, { status: 200, type: 'opaqueredirect' }))
-    await expect(getMe()).rejects.toThrow(NOT_SIGNED_IN)
-    await expect(getMe()).rejects.toBeInstanceOf(SignedOutError)
-  })
-
   it('asks to sign in again on 401', async () => {
-    vi.stubGlobal('fetch', respond({ error: 'Missing Access token' }, { status: 401 }))
+    vi.stubGlobal('fetch', respond({ error: 'Not signed in' }, { status: 401 }))
     await expect(getMe()).rejects.toThrow(NOT_SIGNED_IN)
     await expect(getMe()).rejects.toBeInstanceOf(SignedOutError)
   })

@@ -3,8 +3,19 @@ import { Check, ChevronDown, ChevronRight, Hand, Layers, LoaderCircle, Mic, Paus
 import type { Me, Mode, Profile, ProfileUpdate, SessionPlan, TopicSummary, Verdict } from '../shared/api'
 import type { FluencyPlan, ItemKind } from '../shared/english'
 import { config } from './config'
-import { getFluencyPlan, getMe, getPlan, getProgress, getTopics, putProfile, saveQuickReview, saveSession } from './api'
-import { cachedProfile, defaultTopic, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
+import {
+  SignedOutError,
+  getFluencyPlan,
+  getMe,
+  getPlan,
+  getProgress,
+  getTopics,
+  putProfile,
+  saveQuickReview,
+  saveSession,
+  signOut,
+} from './api'
+import { belongsToSomeoneElse, cachedProfile, defaultTopic, forgetLocalData, languageName, orderTopics, pickerTopics, rememberProfile } from './profile'
 import { Tutor, loadLiveSdk, type AudioTap, type Line, type Status, type TurnTaking } from './live/tutor'
 import { summariseDrift, type DriftSummary } from './live/drift'
 import { reviewOutbox, sessionOutbox } from './live/outbox'
@@ -57,6 +68,7 @@ const EnglishLine = lazy(() => import('./transcript/english-line'))
 const WordCard = lazy(() => import('./dictionary/word-card'))
 const LivingMascot = lazy(() => import('./mascot/living-mascot'))
 const Onboarding = lazy(() => import('./onboarding'))
+const SignIn = lazy(() => import('./sign-in'))
 const FeedbackCard = lazy(() => import('./feedback/feedback-card'))
 const FeedbackSheet = lazy(() => import('./feedback/feedback-sheet'))
 const ReviewSheet = lazy(() => import('./review/review-sheet'))
@@ -73,16 +85,26 @@ export function App() {
   const [me, setMe] = useState<Me | null>(cache?.me ?? null)
   const [topics, setTopics] = useState<TopicSummary[] | null>(cache?.topics ?? null)
   const [loadError, setLoadError] = useState('')
+  const [signedOut, setSignedOut] = useState(false)
 
   const load = useCallback(async (fresh?: Me) => {
     setLoadError('')
     if (fresh) setMe(fresh)
     try {
       const [m, t] = await Promise.all([fresh ?? getMe(), getTopics()])
+      // Anything kept here that isn't provably this learner's, unsent saves included, mustn't reach their account.
+      if (belongsToSomeoneElse(cachedProfile()?.me.email, m.email)) forgetLocalData()
       setMe(m)
       setTopics(t)
       rememberProfile(m, t)
     } catch (e) {
+      if (e instanceof SignedOutError) {
+        // Local data stays: most often the same learner signs back in, and their unsent saves are still theirs.
+        setMe(null)
+        setTopics(null)
+        setSignedOut(true)
+        return
+      }
       // With a cached profile the learner carries on; any real problem shows up when they start talking.
       setLoadError(e instanceof Error ? e.message : String(e))
     }
@@ -96,6 +118,28 @@ export function App() {
     await load(await putProfile(update))
   }
 
+  async function signOutHere() {
+    await signOut()
+    forgetLocalData()
+    setMe(null)
+    setTopics(null)
+    setSignedOut(true)
+  }
+
+  if (signedOut) {
+    return (
+      <Suspense fallback={<Splash title="Getting things ready…" />}>
+        <SignIn
+          onSignedIn={(email) => {
+            // Before anything else can run with the new cookie, such as the outbox flush on the next launch.
+            if (belongsToSomeoneElse(cachedProfile()?.me.email, email)) forgetLocalData()
+            setSignedOut(false)
+            void load()
+          }}
+        />
+      </Suspense>
+    )
+  }
   if (!me || !topics) {
     return loadError ? (
       <Splash title="Couldn't load your profile" detail={loadError} onRetry={() => void load()} />
@@ -110,7 +154,7 @@ export function App() {
       </Suspense>
     )
   }
-  return <MainScreen profile={me.profile} topics={topics} onSaveProfile={saveProfile} />
+  return <MainScreen email={me.email} profile={me.profile} topics={topics} onSaveProfile={saveProfile} onSignOut={signOutHere} />
 }
 
 function Splash({ title, detail, onRetry }: { title: string; detail?: string; onRetry?: () => void }) {
@@ -133,13 +177,17 @@ function Splash({ title, detail, onRetry }: { title: string; detail?: string; on
 }
 
 function MainScreen({
+  email,
   profile,
   topics,
   onSaveProfile,
+  onSignOut,
 }: {
+  email: string
   profile: Profile
   topics: TopicSummary[]
   onSaveProfile(update: ProfileUpdate): Promise<void>
+  onSignOut(): Promise<void>
 }) {
   const mode = profile.mode
   const ordered = useMemo(() => orderTopics(topics), [topics])
@@ -808,6 +856,8 @@ function MainScreen({
         profile={profile}
         topics={ordered}
         onSaveProfile={saveProfile}
+        email={email}
+        onSignOut={onSignOut}
         model={model}
         onModelChange={setModel}
         voice={voice}

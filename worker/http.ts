@@ -28,8 +28,8 @@ export function bad(message: string): never {
 const MAX_BODY_BYTES = 1_000_000
 
 /**
- * Refuses writes another site started. Cloudflare Access sends its cookie on cross-site requests too,
- * so without this any page the learner visits could post to the API as them.
+ * Refuses writes another site started. The session cookie's SameSite=Lax already holds back cross-site posts;
+ * this also refuses requests from a sibling subdomain, which counts as the same site.
  */
 export function assertSameOrigin(request: Request, url: URL): void {
   if (request.headers.get('sec-fetch-site') === 'cross-site') throw new HttpError(403, 'Cross-site requests are not allowed')

@@ -2,6 +2,7 @@ export interface Env {
   ASSETS: Fetcher
   DB: D1Database
   GEMINI_API_KEY: string
-  ACCESS_TEAM_DOMAIN: string // e.g. https://<team>.cloudflareaccess.com
-  ACCESS_AUD: string // Access application audience tag
+  /** Unset in local dev, where sign-in codes are printed instead of sent. */
+  RESEND_API_KEY?: string
+  EMAIL_FROM: string // e.g. Luter <codes@send.example.com>
 }

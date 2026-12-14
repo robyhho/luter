@@ -21,7 +21,7 @@ import type { FluencyPlan } from '../shared/english'
 import type { FeedbackRequest, FeedbackResponse } from '../shared/feedback'
 import type { InterviewReview, ReviewRequest } from '../shared/review'
 
-export const NOT_SIGNED_IN = 'Not signed in. Close and reopen the app to sign in again.'
+export const NOT_SIGNED_IN = "You've been signed out. Close and reopen Luter to sign in again."
 
 /** The request never reached the server. */
 export class NetworkError extends Error {
@@ -30,7 +30,7 @@ export class NetworkError extends Error {
   }
 }
 
-/** The Access sign-in expired or is missing. */
+/** The session cookie expired, was signed out or is missing. */
 export class SignedOutError extends Error {
   constructor() {
     super(NOT_SIGNED_IN)
@@ -50,23 +50,29 @@ export class HttpError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let r: Response
   try {
-    // manual: an expired Access sign-in answers with a redirect to its login page,
-    // which we turn into a clear message instead of a CORS error.
     r = await fetch(path, {
       ...init,
-      redirect: 'manual',
       headers: init.body ? { 'content-type': 'application/json' } : undefined,
     })
   } catch {
     throw new NetworkError()
   }
-  if (r.type === 'opaqueredirect' || r.status === 401) throw new SignedOutError()
+  if (r.status === 401) throw new SignedOutError()
   const body = (await r.json().catch(() => null)) as (T & Partial<ApiError>) | null
   if (!r.ok || body === null) throw new HttpError(body?.error ?? `The server had a problem (${r.status}). Try again.`, r.status)
   return body
 }
 
 const send = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) })
+
+/** Emails a 6-digit code. The same code signs up a new learner and signs in a returning one. */
+export const requestSignInCode = (email: string) => request<{ ok: true }>('/api/auth/code', send('POST', { email }))
+
+/** Sets the session cookie when the code is right. */
+export const verifySignInCode = (email: string, code: string) =>
+  request<{ ok: true }>('/api/auth/verify', send('POST', { email, code }))
+
+export const signOut = () => request<{ ok: true }>('/api/auth/sign-out', { method: 'POST' })
 
 export const getMe = () => request<Me>('/api/me')
 
