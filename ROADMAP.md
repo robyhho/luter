@@ -16,6 +16,32 @@ Phases 2 to 5 are built and unit tested locally, but none of it is deployed or c
 | 4 | Yes | Six phone checks, deploy with migration 0005, the 14-day window (target 3 January 2027) |
 | 5 | Yes | Smooth on the iPhone without adding latency |
 
+## Direction: a public product
+
+Decided 2026-12-14. Luter goes from a two-person tool to a public product.
+
+- **Who it's for:** Chinese people living in the UK, mainland Chinese, with explanations in Simplified Mandarin. Hong Kongers are out of scope for now: Cantonese and Traditional characters are too much to take on at the start.
+- **What it is:** English practice only, small talk and UK interviews. The Mandarin topic mode comes out of the public product and stays a personal product.
+- **Where it runs:** website first. It's the low-cost way in, and the only way in for anyone with a China-region Apple ID. The website carries a waitlist for an iOS app, and the iOS app is built once that waitlist reaches 100 sign-ups, with no deadline. An app converts better, because "Add to Home Screen" loses most people and a web app gets no App Store search, reviews or in-app purchase, but it's only worth building once people ask for it.
+- **Why it can win:** the Chinese apps teach American English and target China's market, and none covers UK accents, UK workplaces or UK interviews (see Competitors below).
+
+This replaces PROJECT.md decision 4 (web app only, no native app) and the two-user assumptions in decisions 3 and 6, once building starts.
+
+### Content
+
+- UK graduate recruitment: competency questions, STAR, phone screens, recorded video interviews, assessment centres. Graduates get about two years on the Graduate Route visa to find work, and the graduate hiring season runs every autumn.
+- UK daily life: the GP, landlords, bank calls, office small talk, and British indirectness ("not bad" meaning good, "with respect" meaning no).
+
+### Open questions
+
+- How the Mandarin side splits off: one codebase with two builds, or a separate copy.
+- How many on the iOS waitlist have a China-region Apple ID and so couldn't install the app. Ask on the waitlist form, and decide whether those sign-ups count towards the 100.
+- Sign-up for anyone, replacing Cloudflare Access.
+- Paid Gemini, needed once strangers' voices are involved (about 10p per 10-minute session), and so subscriptions: card payments on the website, Apple in-app purchase in the app. Competitors charge about $8 to $10 a month.
+- UK GDPR: a privacy policy, deleting data on request, and care with CVs and job descriptions.
+- How people find it: Xiaohongshu (RED), WeChat groups and university Chinese student societies (CSSAs), more than App Store search.
+- The iOS app: wrap the existing React app with Capacitor for native audio, push and in-app purchase, rather than rewrite. Apple rejects plain website wrappers (guideline 4.2), and the native features usually clear it.
+
 ## Now: ship and measure
 
 - Apply the remote migrations and deploy the Worker.
@@ -73,7 +99,6 @@ Duolingo's AI video call isn't confirmed for the English course for Chinese spea
 - A choice of interviewer personality (introvert, normal, extravert or random), which no other app was seen to offer.
 - Corrections come back: looked-up words and corrected phrases return in later conversations and in quick review. Competitors give feedback, but none was seen to work it into future sessions.
 - Calm and private: no subscription, no ads, and the job description stays on the phone.
-- One app for both learners, Mandarin as well as English.
 
 ### Gaps
 
