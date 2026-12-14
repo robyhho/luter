@@ -86,6 +86,8 @@ Ranked by whether the goal fails without it. Everything outside "Must" waits unt
 
 Everything above is built and unit tested, the screens were walked at phone size in the browser, and the turn-taking setup passed `scripts/check-live.mjs` on the real model, but none of it has run on the iPhone yet.
 
+An iOS Simulator pass (iPhone 17, iOS 26.4, Safari against `npm run dev`) on 14 December covered what WebKit decides on its own. Check 2: a 4 second hold shows no callout or text selection, a spoken reply gets an answer, and the hold-to-talk mode is saved. Check 4: the first card's word is spoken with no tap, queued 13 ms after the unlock utterance in the opening tap; the voice was Tingting super-compact, the only zh-CN voice on a fresh Simulator. Check 6: replay works during and after a session. The dropped connection resumes in about a second without a new greeting ("Test resume"). Still for the phone: check 1 and check 5, which need ears and a phone's echo cancellation; check 3's real network loss; and how check 4's voice sounds, since a phone may have the Enhanced or Premium voice.
+
 1. Hands free: knock on the table and cough while the tutor speaks, and it carries on; tap the main button and it stops. The debug log says "server interrupted the tutor (voice detected, not the button)" only for accidental cut-offs.
 2. Hold to talk: hold, speak, let go, and the tutor answers; holding while it speaks cuts it off. Check iOS doesn't show a callout or select text on a long press.
 3. Airplane mode mid-session (Wi-Fi off too): "No connection. Trying to reconnect…", then after a minute "Lost the connection. Your conversation is saved…". Off again within 20 seconds and it carries on without greeting you again.
