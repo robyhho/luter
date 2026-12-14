@@ -197,6 +197,8 @@ function MainScreen({
   const [scenario, setScenario] = useState<ScenarioId>(() => scenarioById(remembered('luter.scenario')).id)
   const [interview, setInterview] = useState<InterviewChoice>(() => parseInterview(remembered('luter.interview')))
   const [interviewOpen, setInterviewOpen] = useState(false)
+  // Set when the setup sheet was opened to run the interview again, so its button starts it.
+  const [retrying, setRetrying] = useState(false)
   const [personality, setPersonality] = useState<PersonalityChoice>(() => personalityById(remembered('luter.personality')))
   // What Random settled on for the last session, for the session report.
   const [playedAs, setPlayedAs] = useState<Personality | null>(null)
@@ -462,7 +464,19 @@ function MainScreen({
 
   function closeInterview() {
     setInterviewOpen(false)
+    setRetrying(false)
     changeInterview(normaliseInterview(interview))
+  }
+
+  function retryInterview() {
+    review.setOpen(false)
+    setRetrying(true)
+    changeScenario('interview')
+  }
+
+  function startRetry() {
+    closeInterview()
+    start()
   }
 
   function start() {
@@ -821,7 +835,12 @@ function MainScreen({
 
       {review.open && review.state && (
         <Suspense fallback={null}>
-          <ReviewSheet state={review.state} onRetry={review.retry} onClose={() => review.setOpen(false)} />
+          <ReviewSheet
+            state={review.state}
+            onRetry={review.retry}
+            onRetryInterview={retryInterview}
+            onClose={() => review.setOpen(false)}
+          />
         </Suspense>
       )}
 
@@ -847,7 +866,13 @@ function MainScreen({
         </Suspense>
       )}
 
-      <InterviewSheet open={interviewOpen} value={interview} onChange={changeInterview} onClose={closeInterview} />
+      <InterviewSheet
+        open={interviewOpen}
+        value={interview}
+        onChange={changeInterview}
+        onClose={closeInterview}
+        onStart={retrying ? startRetry : undefined}
+      />
 
       <SettingsSheet
         open={settingsOpen}

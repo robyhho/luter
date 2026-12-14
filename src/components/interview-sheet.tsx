@@ -24,17 +24,19 @@ const roleOptions: { id: InterviewChoice['role']; label: string; blurb: string }
   { id: CUSTOM_ROLE, label: 'Your own job description', blurb: 'Paste a job advert and the interview is built from it' },
 ]
 
-/** Bottom sheet for setting up an interview: level, then a role or a pasted job description. */
+/** Bottom sheet for setting up an interview: level, then a role or a pasted job description. With onStart, its button starts the interview instead of only closing. */
 export function InterviewSheet({
   open,
   value,
   onChange,
   onClose,
+  onStart,
 }: {
   open: boolean
   value: InterviewChoice
   onChange(choice: InterviewChoice): void
   onClose(): void
+  onStart?(): void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const custom = value.role === CUSTOM_ROLE
@@ -156,8 +158,8 @@ export function InterviewSheet({
           </section>
         )}
 
-        <Button className="h-12 w-full rounded-full text-base" disabled={custom && !jdReady} onClick={onClose}>
-          Done
+        <Button className="h-12 w-full rounded-full text-base" disabled={custom && !jdReady} onClick={onStart ?? onClose}>
+          {onStart ? 'Start interview' : 'Done'}
         </Button>
       </div>
     </dialog>

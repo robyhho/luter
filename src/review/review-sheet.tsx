@@ -1,10 +1,21 @@
 import { useEffect, useRef } from 'react'
+import { RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ReviewBody } from './review-body'
 import type { ReviewState } from './use-review'
 
 /** The written review after an interview, a tall bottom sheet that scrolls. Loaded lazily, only after an interview. */
-export default function ReviewSheet({ state, onRetry, onClose }: { state: ReviewState; onRetry(): void; onClose(): void }) {
+export default function ReviewSheet({
+  state,
+  onRetry,
+  onRetryInterview,
+  onClose,
+}: {
+  state: ReviewState
+  onRetry(): void
+  onRetryInterview(): void
+  onClose(): void
+}) {
   const ref = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -59,9 +70,19 @@ export default function ReviewSheet({ state, onRetry, onClose }: { state: Review
             <Button className="h-12 w-full rounded-full text-base" onClick={onRetry}>
               Try again
             </Button>
+          ) : state.status === 'done' ? (
+            <div className="flex gap-2">
+              <Button className="h-12 flex-1 rounded-full text-base" variant="outline" onClick={onClose}>
+                Done
+              </Button>
+              <Button className="h-12 flex-1 rounded-full text-base" onClick={onRetryInterview}>
+                <RotateCcw className="size-4" aria-hidden />
+                Retry interview
+              </Button>
+            </div>
           ) : (
-            <Button className="h-12 w-full rounded-full text-base" variant={state.status === 'done' ? 'default' : 'outline'} onClick={onClose}>
-              {state.status === 'done' ? 'Done' : 'Close for now'}
+            <Button className="h-12 w-full rounded-full text-base" variant="outline" onClick={onClose}>
+              Close for now
             </Button>
           )}
         </div>
