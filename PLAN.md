@@ -1,6 +1,6 @@
 # Luter plan
 
-Decisions and design detail are in [PROJECT.md](PROJECT.md). This file only tracks the phases.
+Decisions and design detail are in [PROJECT.md](PROJECT.md). This file only tracks the phases. What comes after phase 5, and the competitor research behind it, is in [ROADMAP.md](ROADMAP.md).
 
 | Phase | File | Goal | Status |
 |---|---|---|---|
