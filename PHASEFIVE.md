@@ -40,7 +40,7 @@ The mascot is the tutor's face. It feels alive and looks like it's the one talki
 
 ### Performance
 
-- [ ] Smooth on the iPhone during a session, without adding to voice latency. Not checked on the phone yet
+- [x] Smooth on the iPhone during a session, without adding to voice latency. Checked on the phone on 14 December
 - [x] Animation assets lazy loaded, not in the first load: the component and layers load after the home screen paints
 
 ## Done when

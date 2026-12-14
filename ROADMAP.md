@@ -44,8 +44,8 @@ This replaces PROJECT.md decision 4 (web app only, no native app) and the two-us
 
 ## Now: ship and measure
 
-- Apply the remote migrations and deploy the Worker.
-- Work through the phone checks: phase 4's six, phase 3's voice, personality and interview checks, and phase 5's smoothness.
+- Done: apply the remote migrations and deploy the Worker.
+- Done: the phone checks, phase 4's six, phase 3's voice and personality, and phase 5's smoothness. Phase 3's interview checks are still open.
 - Onboard the second learner: Access allow-list, PIN login and three sessions each, which opens the 14-day window.
 - A small script that reads phase 4's "Done when" numbers from D1 (practice days, review recall, known share, refused sessions), so reading the window isn't hand-written SQL.
 
@@ -53,7 +53,6 @@ This replaces PROJECT.md decision 4 (web app only, no native app) and the two-us
 
 - Pace new words from the real `known_share` (the share of each tutor turn's words the learner already knows).
 - Decide free or paid, with a budget alert if paid.
-- A cached Gemini voice for review audio, if the iPhone's own Mandarin voice sounds wrong.
 - A daily practice nudge with web push, which iOS supports for home screen apps, for the "7 of 14 days" habit target.
 
 From the competitor research below, cheap to build on what's already there:

@@ -32,7 +32,7 @@ A working-level English speaker gets natural conversation practice with useful c
 - [x] Scenario chips above the main button: small talk, interview, work meeting, phone call, disagreeing politely. The choice is remembered on the device
 - [x] Fluency prompt per scenario, with the tutor playing a role and opening the conversation
 - [x] UK voice selected in config: `speechConfig.languageCode` is `en-GB` in fluency mode, which sets the accent on `gemini-3.8-live`. No prebuilt voice is British on its own; without the language code every voice is conditioned on US English
-- [ ] Listen on the phone and check the accent sounds British with each voice
+- [x] Listen on the phone and check the accent sounds British with each voice
 
 ### Tutor personality
 
@@ -41,7 +41,7 @@ A working-level English speaker gets natural conversation practice with useful c
 - [x] Introvert: short, understated turns, fewer follow-up questions and pauses the learner has to fill. As an interviewer, polite but hard to read, with little encouragement
 - [x] Extravert: energetic, expressive and talkative, longer turns, own stories and the odd tangent. As an interviewer, warm and chatty but still asks every question and follow-up
 - [x] Random settles on one of the three when the session starts, so a reconnect keeps the same person. The session report and debug log say which one it was
-- [ ] Try each type on the phone and check the difference is clear but still realistic
+- [x] Try each type on the phone and check the difference is clear but still realistic
 
 ### Interview
 
