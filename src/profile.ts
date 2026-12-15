@@ -48,24 +48,6 @@ export function cachedProfile(): CachedProfile | null {
   }
 }
 
-/**
- * Whether what's kept on this device may belong to someone other than the learner now signed in.
- * With no cached profile there's no telling whose it is. Old accounts keep the email's casing they were made with.
- */
-export function belongsToSomeoneElse(cachedEmail: string | undefined, signedInEmail: string): boolean {
-  return cachedEmail?.toLowerCase() !== signedInEmail.toLowerCase()
-}
-
-/** Clears everything Luter keeps on this device, so whoever signs in next starts clean. */
-export function forgetLocalData(storage: Storage = localStorage): void {
-  try {
-    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((k): k is string => !!k?.startsWith('luter.'))
-    for (const key of keys) storage.removeItem(key)
-  } catch {
-    // Storage blocked: there's nothing kept to clear.
-  }
-}
-
 export function rememberProfile(me: Me, topics: TopicSummary[]): void {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({ me, topics } satisfies CachedProfile))

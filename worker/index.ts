@@ -1,5 +1,4 @@
-import { identify, type UserRow } from './access'
-import { requestCode, signOut, verifyCode } from './auth'
+import { findOrCreateUser, identify, type UserRow } from './access'
 import type { Env } from './env'
 import { feedback, mintToken, translate } from './gemini'
 import { getHistory, getSessionDetail } from './history'
@@ -19,16 +18,9 @@ interface Context {
 }
 
 type Handler = (c: Context) => Promise<Response>
-type PublicHandler = (c: Omit<Context, 'user'>) => Promise<Response>
-
-/** The only routes that answer without a signed-in user. */
-const publicRoutes: Record<string, Partial<Record<string, PublicHandler>>> = {
-  '/api/auth/code': { POST: ({ env, request, url }) => requestCode(env, request, url) },
-  '/api/auth/verify': { POST: ({ env, request, url }) => verifyCode(env, request, url) },
-  '/api/auth/sign-out': { POST: ({ env, request, url }) => signOut(env, request, url) },
-}
 
 const routes: Record<string, Partial<Record<string, Handler>>> = {
+  // Needs no user row, so a database problem can't stop a conversation from starting.
   '/api/token': { POST: ({ env }) => mintToken(env) },
   '/api/translate': { POST: ({ env, request }) => translate(env, request) },
   '/api/feedback': { POST: ({ env, request }) => feedback(env, request) },
@@ -54,33 +46,22 @@ export default {
     const url = new URL(request.url)
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
 
-    const publicRoute = publicRoutes[url.pathname]
-    const route = publicRoute ?? routes[url.pathname]
+    const route = routes[url.pathname]
     if (!route) return json({ error: 'Not found' }, 404)
     const handler = route[request.method]
     if (!handler) return json({ error: `Use ${Object.keys(route).join(', ')}` }, 405, { allow: Object.keys(route).join(', ') })
 
-    let renewedCookie: string | undefined
+    const identity = await identify(request, env, url)
+    if ('error' in identity) return json({ error: identity.error }, 401)
+
+    let user: Promise<UserRow> | undefined
     try {
       if (request.method !== 'GET' && request.method !== 'HEAD') assertSameOrigin(request, url)
-      if (publicRoute) return await (handler as PublicHandler)({ request, env, url })
-
-      const identity = await identify(request, env, url)
-      if (!identity) return json({ error: 'Not signed in' }, 401)
-      // Kept outside the handler's result: identify has already moved the expiry on, so an error response must carry the cookie too.
-      renewedCookie = identity.setCookie
-      return withCookie(await (handler as Handler)({ request, env, url, user: async () => identity.user }), renewedCookie)
+      return await handler({ request, env, url, user: () => (user ??= findOrCreateUser(env.DB, identity.email)) })
     } catch (e) {
-      if (e instanceof HttpError) return withCookie(json({ error: e.message }, e.status), renewedCookie)
+      if (e instanceof HttpError) return json({ error: e.message }, e.status)
       console.error(e)
-      return withCookie(json({ error: 'Something went wrong on the server' }, 500), renewedCookie)
+      return json({ error: 'Something went wrong on the server' }, 500)
     }
   },
 } satisfies ExportedHandler<Env>
-
-function withCookie(response: Response, cookie: string | undefined): Response {
-  if (!cookie) return response
-  const copy = new Response(response.body, response)
-  copy.headers.append('set-cookie', cookie)
-  return copy
-}

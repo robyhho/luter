@@ -3,8 +3,6 @@ import { Check, LoaderCircle } from 'lucide-react'
 import type { Language, Profile, ProfileUpdate, TopicSummary } from '../../shared/api'
 import { config } from '@/config'
 import type { DriftSummary } from '@/live/drift'
-import { saveQuickReview, saveSession } from '@/api'
-import { reviewOutbox, sessionOutbox } from '@/live/outbox'
 import type { TurnTaking } from '@/live/tutor'
 import { languageName, profileFor } from '@/profile'
 import { Button } from '@/components/ui/button'
@@ -37,8 +35,6 @@ interface SettingsSheetProps {
   /** Known topics first. */
   topics: TopicSummary[]
   onSaveProfile(update: ProfileUpdate): Promise<void>
-  email: string
-  onSignOut(): Promise<void>
   model: string
   onModelChange(model: string): void
   voice: string
@@ -151,8 +147,6 @@ export function SettingsSheet(props: SettingsSheetProps) {
           </Field>
         </section>
 
-        <AccountSection email={props.email} running={running} onSignOut={props.onSignOut} />
-
         <section className="space-y-2">
           <h3 className="text-sm font-medium">Reply speed</h3>
           {stats ? (
@@ -239,63 +233,6 @@ export function SettingsSheet(props: SettingsSheetProps) {
         </p>
       </div>
     </dialog>
-  )
-}
-
-function AccountSection({ email, running, onSignOut }: { email: string; running: boolean; onSignOut(): Promise<void> }) {
-  const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [unsaved, setUnsaved] = useState(0)
-
-  async function signOut() {
-    setBusy(true)
-    setError('')
-    try {
-      if (!confirming) {
-        // One more try first, so a save that failed on bad signal isn't thrown away when a retry would land it.
-        await Promise.all([sessionOutbox.flush(saveSession), reviewOutbox.flush(saveQuickReview)])
-        const left = sessionOutbox.entries().length + reviewOutbox.entries().length
-        if (left > 0) {
-          setUnsaved(left)
-          setConfirming(true)
-          setBusy(false)
-          return
-        }
-      }
-      await onSignOut()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setBusy(false)
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <h3 className="text-sm font-medium">Account</h3>
-      <p className="text-sm text-muted-foreground">
-        Signed in as <span className="font-medium text-foreground">{email}</span>
-      </p>
-      {confirming && (
-        <p role="alert" className="text-sm text-destructive">
-          {unsaved === 1 ? "1 practice result hasn't" : `${unsaved} practice results haven't`} saved yet. Signing out deletes{' '}
-          {unsaved === 1 ? 'it' : 'them'} from this device.
-        </p>
-      )}
-      <Button
-        variant={confirming ? 'destructive' : 'outline'}
-        className="h-11 w-full text-base"
-        disabled={running || busy}
-        onClick={() => void signOut()}
-      >
-        {busy ? <LoaderCircle className="size-5 animate-spin" aria-label="Signing out" /> : confirming ? 'Sign out anyway' : 'Sign out'}
-      </Button>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </section>
   )
 }
 

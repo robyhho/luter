@@ -19,6 +19,7 @@
     "@google/genai": "^3.6.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "jose": "^6.2.18",
     "lucide-react": "^1.84.0",
     "pinyin-pro": "^3.29.5",
     "radix-ui": "^1.8.1",

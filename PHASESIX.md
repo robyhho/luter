@@ -70,7 +70,7 @@ What the current app lacks for strangers, from the code as of 6 December: sign-i
 
 #### Legal and business
 
-- [x] Check the employment contract for clauses on side businesses and IP
+- [ ] Check the employment contract for clauses on side businesses and IP
 - [ ] Register as a sole trader with HMRC (or set up a limited company)
 - [ ] Pay the ICO data protection fee (tier 1, £52 a year)
 - [ ] Privacy notice and terms in Chinese and English: what's stored, the voice going to Google, the data to Cloudflare and email addresses to Resend (all outside the UK), how to delete everything, 18 and over only
@@ -79,10 +79,9 @@ What the current app lacks for strangers, from the code as of 6 December: sign-i
 
 #### Accounts
 
-- [ ] Replace Cloudflare Access with open sign-up: an email code to start, a session cookie, and Sign in with Apple when the iOS app comes. Email code and session cookie built and checked locally (PROJECT.md decision 41); Sign in with Apple waits for the iOS app
+- [ ] Replace Cloudflare Access with open sign-up: an email code to start, a session cookie, and Sign in with Apple when the iOS app comes
 - [ ] Buy Luter's own domain and verify a sending subdomain with Resend in the EU region (eu-west-1), so sign-in codes and waitlist emails come from that domain
-- [x] When Resend's daily cap is reached, say so in the app instead of leaving a code that never arrives (built, not deployed)
-- [ ] Deploy email sign-in only once the sending domain is verified: Resend's test sender delivers only to the Resend account's own address, so the second learner couldn't sign in
+- [ ] When Resend's daily cap is reached, say so in the app instead of leaving a code that never arrives
 - [ ] Before launch, send test codes to QQ Mail, 163, Outlook and Gmail and check none lands in spam
 - [ ] Delete my account and download my data, both from settings
 

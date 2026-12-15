@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Me, TopicSummary } from '../shared/api'
-import { COLLAPSED_TOPICS, belongsToSomeoneElse, cachedProfile, defaultTopic, forgetLocalData, orderTopics, pickerTopics, profileFor, rememberProfile } from './profile'
+import { COLLAPSED_TOPICS, cachedProfile, defaultTopic, orderTopics, pickerTopics, profileFor, rememberProfile } from './profile'
 
 const topic = (id: string, known = false): TopicSummary => ({ id, label: id, known, progress: { known: 0, total: 20 } })
 
@@ -92,39 +92,5 @@ describe('cached profile', () => {
     expect(cachedProfile()).toBeNull()
     store.set('luter.profile', '{"me":{"email":"x"}}')
     expect(cachedProfile()).toBeNull()
-  })
-})
-
-describe('forgetLocalData', () => {
-  it("removes Luter's keys and leaves other sites' alone", () => {
-    const store = new Map([
-      ['luter.profile', '{}'],
-      ['luter.outbox', '[]'],
-      ['luter.topic', 'food'],
-      ['other', 'kept'],
-    ])
-    const storage = {
-      get length() {
-        return store.size
-      },
-      key: (i: number) => [...store.keys()][i] ?? null,
-      removeItem: (k: string) => void store.delete(k),
-    } as Storage
-    forgetLocalData(storage)
-    expect([...store.keys()]).toEqual(['other'])
-  })
-})
-
-describe('belongsToSomeoneElse', () => {
-  it('keeps local data for the same learner, whatever the casing', () => {
-    expect(belongsToSomeoneElse('Wei@Example.ac.uk', 'wei@example.ac.uk')).toBe(false)
-  })
-
-  it('clears it for another learner', () => {
-    expect(belongsToSomeoneElse('a@b.c', 'wei@example.ac.uk')).toBe(true)
-  })
-
-  it('clears it when there is no cached profile to say whose it is', () => {
-    expect(belongsToSomeoneElse(undefined, 'wei@example.ac.uk')).toBe(true)
   })
 })

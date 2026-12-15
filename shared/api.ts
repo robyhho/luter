@@ -56,9 +56,6 @@ export interface SessionPlan {
   stretchTopic?: { id: string; label: string }
 }
 
-/** How long an emailed sign-in code works. */
-export const SIGN_IN_CODE_MINUTES = 10
-
 /** Most turns one session save may carry; the browser trims to this rather than have the save refused. */
 export const MAX_SESSION_TURNS = 1000
 /** Most characters in one turn's text or translation. */
