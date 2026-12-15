@@ -11,6 +11,7 @@ Decisions and design detail are in [PROJECT.md](PROJECT.md). This file only trac
 | 4 | [PHASEFOUR.md](PHASEFOUR.md) | Each learner sees what they know and what to practise next, reviews in two minutes without a conversation, and is only interrupted on purpose (hold to talk switch) | Built and unit tested locally: turn-taking with a hold to talk switch, a one-step home screen, quick review, progress and history, poor signal handling, slower Mandarin pace and line replay. Deployed with migration 0005, and the real-model and phone checks passed. The 14 day window opens once the second learner has Access and both learners have done three sessions; target finish 3 January 2027 |
 | 5 | [PHASEFIVE.md](PHASEFIVE.md) | Living mascot: animated, reacts to the session and looks like it's talking | Done: deployed with the new kirin mascot, and smooth on the phone during a session |
 | 6 | [PHASESIX.md](PHASESIX.md) | Public website and iOS waitlist: strangers in the UK sign up, do a UK mock interview and read their review; the iOS app is built at 100 waitlist sign-ups | Building. Email-code sign-in is built and checked locally, not deployed: it waits for Luter's sending domain. Launch waits on the English learner's 14-day window |
+| 7 | [PHASESEVEN.md](PHASESEVEN.md) | Say it clearly: practise saying interview answers until a colleague would follow them first time, checking words, pace and pitch, not accent | Planned. The test page can start now; the feature waits for its results and the English learner's 14-day window |
 
 ## Order and reasoning
 
@@ -20,6 +21,7 @@ Decisions and design detail are in [PROJECT.md](PROJECT.md). This file only trac
 4. **Phase 4 next** because review features only matter once there is real usage data.
 5. **Phase 5 last** because the animated mascot is polish on top of a working tutor. Until then the mascot appears as a static image.
 6. **Phase 6 after the window** because going public only makes sense once the tutor has worked for the person it was built for.
+7. **Phase 7 starts with a test page** because nobody has shown these checks work on this learner's speech. It can run alongside phase 6 and doesn't hold up the launch.
 
 ## Rules
 

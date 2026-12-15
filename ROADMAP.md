@@ -2,7 +2,7 @@
 
 What to build after phase 5, and why. Decisions are in [PROJECT.md](PROJECT.md) and phases in [PLAN.md](PLAN.md); an item here becomes a phase file once it's picked up.
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## Where it stands
 
@@ -68,7 +68,6 @@ From the competitor research below, cheap to build on what's already there:
 - Two more mascot drawings, wide eyes for listening and eyes up for thinking, as new expressions only.
 - FSRS for review scheduling, after a few hundred reviews each.
 - Data export.
-- Pronunciation feedback for English (stress, linking, weak forms) as a research spike. Gemini's transcripts tidy up speech, so it would need a separate scoring service.
 
 ## Competitors
 
@@ -101,7 +100,7 @@ Duolingo's AI video call isn't confirmed for the English course for Chinese spea
 
 ### Gaps
 
-- Pronunciation scoring: ELSA and SpeakGuru sell phoneme-level correction aimed at typical Chinese-speaker problems. Luter lists accent feedback as a known limit (PROJECT.md), so it's in Later as a spike.
+- Pronunciation scoring: ELSA and SpeakGuru sell phoneme-level correction aimed at typical Chinese-speaker problems. Luter won't score accent. [PHASESEVEN.md](PHASESEVEN.md) plans checks on whether the learner is understood instead: words, pace and pitch.
 - Interview structure and tailoring: STAR checks, salary negotiation, pressure interviews and CV-based questions. In Next above.
 - A score or a single focus point after each interview. In Next above as "one thing to fix".
 

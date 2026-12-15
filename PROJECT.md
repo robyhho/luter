@@ -2,7 +2,7 @@
 
 Luter (short for "lang tutor") is a voice conversation language app. This file is the single source of truth for what we are building and why. Phases live in [PLAN.md](PLAN.md).
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## What it is
 
@@ -65,6 +65,8 @@ Two users, each with their own profile.
 | 40 | The living mascot is layered images, not Rive or vector art: one base drawing plus eye and mouth layers lifted from copies of the same drawing (only the face changed), laid over it and moved with CSS. Moods come from the session phase (idle, connecting, listening, thinking, talking) and short reactions (happy on a new word used or when the tutor arrives, confused on Explain or English in Mandarin practice). The mouth follows the tutor's output level from an analyser on the existing audio tap; listening bobs with the mic level. One animation frame loop writes data attributes, so nothing re-renders at audio rate. It replaces `bar-visualizer` above the main button | Keeps the painted look of the drawings and needs no runtime dependency. The first load carries the 44 KB base image and 13 KB head, less than the 143 KB the old mascot took; the 19 KB of layers and the 2 KB component load after the home screen paints. Rive would need the art rebuilt as vectors. Added 2026-12-06 |
 | 40 | Slower Mandarin is a prompt instruction behind "Tutor's pace", because the Live API has no speaking-rate control. Tutor lines can be replayed from memory, the last 20 lines or two minutes of audio, until the next session starts; audio is never stored | Checked 2026-12-06 in `@google/genai` 3.6.1 and Google's Live API guide. Keeping replay in memory costs nothing and keeps D1 small. Added 2026-12-06 |
 | 41 | Sign-in is the Worker's own: a 6-digit code emailed through Resend, then an HttpOnly, SameSite=Lax `__Host-` session cookie for 60 days, renewed once fewer than 30 are left. Codes and session tokens are stored only as SHA-256 hashes. A code works for 10 minutes and 5 tries; one address gets at most one code every 30 seconds and 5 an hour. Signing out retries unsent saves once and asks before deleting any left; signing in as a different learner clears every `luter.` key in local storage, unsent saves included. Replaces Cloudflare Access in decision 6 | Strangers can't be added to an Access allow-list. Hashes mean a database copy can't sign anyone in once codes expire. The per-address limits slow one address to 5 codes an hour against the free plan's 100 emails a day; per-IP limits and Turnstile, still to come, cover many addresses. Clearing local data stops one learner's unsent sessions being saved to the next learner's account on a shared phone. Added 2026-12-14 |
+| 42 | Speaking practice aims for being understood at working proficiency, not a British accent. A fix is shown only when something makes the learner hard to follow: a word heard as another word, pace, or pitch that changes the meaning. Pitch is judged against the learner's own range, never a British recording | An accent isn't an error, and correcting it would cost trust without helping anyone understand. Added 2026-12-15 |
+| 43 | Luter measures speech itself: Whisper on Cloudflare Workers AI for what was heard and when, pitchy and our own code for pitch and pace, and Gemini only to mark up the script and explain the fix in Mandarin. Each check ships only if it passes the listener test in PHASESEVEN.md. Practice audio is never saved | Speechace costs $80 a month for intonation and Azure scores rhythm and intonation for US English only (checked 2026-12-15). No published test was found of Gemini judging learners' speech. Whisper's free allowance is about 200 minutes a day. Added 2026-12-15 |
 
 ## Stack
 
@@ -131,7 +133,7 @@ Sessions are designed to be about 10 minutes, one scenario each, so most never n
 
 ## Known limits
 
-- English feedback covers wording and grammar, not accent. Transcription tidies up speech and pronunciation scoring is not reliable.
+- English feedback covers wording and grammar only. Checks on words, pace and pitch are planned in [PHASESEVEN.md](PHASESEVEN.md); accent is never scored.
 - The transcript can lag slightly behind the audio.
 
 ## Open questions
